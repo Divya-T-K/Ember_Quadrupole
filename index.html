@@ -1986,4 +1986,148 @@ function drawNode(node, t) {
     drawArrow(focusH ? x : x - 7, focusH ? y - 7 : y, focusH ? x : x - 16, focusH ? y - 16 : y);
     drawArrow(focusH ? x : x + 7, focusH ? y + 7 : y, focusH ? x : x + 16, focusH ? y + 16 : y);
   }
+  // polarity labels
+  ctx.font = `bold 12px ${MONO}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (let i = 0; i < 4; i++) {
+    const horizontal = i % 2 === 0;
+    const positive = (node.cfg === 'A') === horizontal;
+    const a = i * Math.PI / 2;
+    ctx.fillStyle = on ? (positive ? '#ffd0a0' : '#cfe6ff') : '#8a817a';
+    ctx.fillText(positive ? '+' : '−', x + Math.cos(a) * 40, y + Math.sin(a) * 40 + (i % 2 ? 0 : -18));
+  }
+  ctx.textBaseline = 'alphabetic';
+  // switch flash rings
+  if (node.flash > 0) {
+    ctx.strokeStyle = `rgba(255,210,140,${node.flash * 0.8})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(x, y, 20 + (1 - node.flash) * 70, 0, Math.PI * 2); ctx.stroke();
+  }
+  if (node.wrongFlash > 0) {
+    ctx.strokeStyle = `rgba(255,70,50,${node.wrongFlash})`;
+    ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(x, y, 62, 0, Math.PI * 2); ctx.stroke();
+  }
+  if (hover) {
+    ctx.strokeStyle = 'rgba(255,210,140,0.7)';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x, y, 68, 0, Math.PI * 2); ctx.stroke();
+  }
+  // status plate
+  const label = on ? `NODE ${node.index + 1} · CFG ${node.cfg}` : `NODE ${node.index + 1} · DORMANT`;
+  ctx.font = `bold 10px ${MONO}`;
+  const w = ctx.measureText(label).width + 14;
+  const py = y + 70;
+  ctx.fillStyle = 'rgba(10,7,6,0.88)';
+  ctx.beginPath(); pathRoundRect(ctx, x - w / 2, py - 9, w, 17, 4); ctx.fill();
+  ctx.strokeStyle = on ? (node.cfg === 'A' ? C.plus : C.minus) : '#5a524d';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = on ? C.text : C.textDim;
+  ctx.textAlign = 'center';
+  ctx.fillText(label, x, py + 3);
+}
+
+/** Re-draws the glass tube where it passes through a node's bore so it reads as running between the poles. */
+function drawTubeThroughNode(node) {
+  const tube = game.tubes[node.index];
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(node.x, node.y, 50, 0, Math.PI * 2);
+  ctx.clip();
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(220,205,190,0.22)';
+  ctx.lineWidth = TUBE_HALF * 2 + 2;
+  ctx.stroke(tube.path);
+  ctx.strokeStyle = 'rgba(24,17,15,0.28)';
+  ctx.lineWidth = TUBE_HALF * 2 - 2;
+  ctx.stroke(tube.path);
+  ctx.restore();
+}
+
+function drawArrow(x0, y0, x1, y1) {
+  const a = Math.atan2(y1 - y0, x1 - x0);
+  ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x1 - Math.cos(a - 0.5) * 5, y1 - Math.sin(a - 0.5) * 5);
+  ctx.lineTo(x1 - Math.cos(a + 0.5) * 5, y1 - Math.sin(a + 0.5) * 5);
+  ctx.closePath();
+  ctx.fill();
+}
+
+/** Ion: glowing trail, status ring (green focused / amber anticipating / red defocused), force arrow. */
+function drawIon(ion, t) {
+  if (ion.state === 'locked' || ion.state === 'delivered') return;
+  const resetting = ion.state === 'resetting';
+  let color = GLOW.amber, ring = 'rgba(255,200,140,0.6)';
+  if (ion.status === 'focus' || ion.status === 'capture') { color = GLOW.green; ring = 'rgba(127,224,138,0.9)'; }
+  else if (ion.status === 'anticipate') { color = GLOW.amber; ring = 'rgba(255,207,74,0.95)'; }
+  else if (ion.status === 'wrong') { color = GLOW.red; ring = 'rgba(255,74,58,0.95)'; }
+  ctx.globalCompositeOperation = 'lighter';
+  // trail
+  for (let k = 0; k < ion.trailCount; k++) {
+    const idx = (ion.trailHead - 1 - k + TRAIL_N * 2) % TRAIL_N;
+    const f = 1 - k / TRAIL_N;
+    drawGlow(GLOW.amber, ion.trailX[idx], ion.trailY[idx], 3 + f * 7, f * 0.45);
+  }
+  const jitter = game.stability < 35 && ion.state === 'drifting' ? (Math.sin(t * 60) * 1.5) : 0;
+  const ix = ion.x + jitter, iy = ion.y;
+  const blink = resetting ? (Math.sin(t * 20) > 0 ? 0.3 : 1) : 1;
+  drawGlow(color, ix, iy, 22 + ion.flash * 20, 0.9 * blink);
+  drawGlow(GLOW.white, ix, iy, 8, 0.9 * blink);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = '#fff6e0';
+  ctx.beginPath(); ctx.arc(ix, iy, ION_R - 1.5, 0, Math.PI * 2); ctx.fill();
+  if (ion.state === 'drifting') {
+    ctx.strokeStyle = ring;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(ix, iy, 9 + Math.sin(t * 6) * 1, 0, Math.PI * 2); ctx.stroke();
+    // magnetic force direction (transverse)
+    const tube = game.tubes[ion.tube];
+    tubeSample(tube, ion.s, sampleTmp);
+    const mag = clamp(Math.abs(ion.forceD) * 0.9, 0, 14);
+    if (mag > 1.5) {
+      const sg = Math.sign(ion.forceD);
+      const towardCentre = sg !== Math.sign(ion.d);
+      ctx.strokeStyle = towardCentre ? 'rgba(127,224,138,0.95)' : 'rgba(255,90,70,0.95)';
+      ctx.fillStyle = ctx.strokeStyle;
+      ctx.lineWidth = 1.5;
+      const sx = ix + sampleTmp.nx * sg * 10, sy = iy + sampleTmp.ny * sg * 10;
+      drawArrow(sx, sy, sx + sampleTmp.nx * sg * (4 + mag), sy + sampleTmp.ny * sg * (4 + mag));
+    }
+  }
+}
+
+/** Control lever with node-coloured knob, flood threshold tag, highlight and E prompt. */
+function drawLever(l, t) {
+  const node = game.nodes[l.node];
+  const near = game.nearLever === l;
+  const hover = game.hover.lever === l;
+  const x = l.x, y = l.y;
+  const dormant = !node.available;
+  // base
+  ctx.fillStyle = '#2b2624';
+  ctx.fillRect(x - 12, y - 12, 24, 12);
+  ctx.fillStyle = '#6d6560';
+  ctx.fillRect(x - 12, y - 12, 24, 2);
+  ctx.fillStyle = '#0c0909';
+  ctx.fillRect(x - 8, y - 9, 16, 3);
+  // handle
+  const len = 26;
+  const hx = x + Math.sin(l.angle) * len, hy = y - 10 - Math.cos(l.angle) * len;
+  ctx.strokeStyle = '#8a827c';
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(x, y - 10); ctx.lineTo(hx, hy); ctx.stroke();
+  const knob = l.submerged ? '#3f6a80' : dormant ? '#6a625d' : (l.node === 0 ? C.amber : C.node2);
+  if (!l.submerged && !dormant) {
+    ctx.globalCompositeOperation = 'lighter';
+    drawGlow(l.node === 0 ? GLOW.amber : GLOW.teal, hx, hy, 12 + l.pulse * 14, 0.4 + l.pulse * 0.6);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+  }
+  ctx.fillStyle = knob;
+  ctx.beginPath(); ctx.arc(hx, hy, 4.5, 0, Math.PI * 2); ctx.fill();
   
