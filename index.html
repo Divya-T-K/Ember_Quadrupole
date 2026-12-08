@@ -1059,3 +1059,142 @@ function updateIon(ion, dt) {
   ion.vs = clamp(ion.vs + (drift - ion.vs) * 1.8 * dt, 0, def.driftSpeed * 1.6);
   ion.s += ion.vs * dt;
   ion.forceD = fd;
+
+  // Tube wall collision (the boundary is a hard wall: the ion can never pass through it).
+  if (Math.abs(ion.d) >= WALL_LIMIT) {
+    ion.d = Math.sign(ion.d) * WALL_LIMIT;
+    placeIon(ion, tube, dt);
+    ionCollision(ion, tube);
+    return;
+  }
+
+  if (ion.s >= tube.length) {
+    ion.s = tube.length;
+    ion.d = 0;
+    placeIon(ion, tube, dt);
+    deliverIon(ion);
+    return;
+  }
+
+  tubeSample(tube, ion.s, sampleTmp);
+  if (sampleTmp.run > ion.run) {
+    ion.run = sampleTmp.run;
+    onBendFocused(ion, tube, node);
+  }
+  placeIon(ion, tube, dt);
+  tickTrail(ion, dt);
+}
+
+function tickTrail(ion, dt) {
+  ion.trailTimer -= dt;
+  if (ion.trailTimer <= 0) { ion.trailTimer = 0.035; pushTrail(ion); }
+}
+
+/**
+ * Ion rounded a bend without touching the wall. It only counts as successful focusing (and restores
+ * stability) if the ion spent most of the finished run inside a focusing field.
+ */
+function onBendFocused(ion, tube, node) {
+  const def = game.def;
+  const focusedRun = ion.runTime <= 0 || ion.runWrong <= ion.runTime * (1 - FOCUS_SHARE);
+  ion.runTime = 0;
+  ion.runWrong = 0;
+  const req = tube.runs[ion.run].required;
+  if (!focusedRun) {
+    toast(`Bend passed unfocused — no stability restored. This run needs Config ${req}.`, C.warn, 2.2);
+    return;
+  }
+  game.stats.focused++;
+  ion.flash = 1;
+  changeStability(def.focusReward);
+  sfx.focus();
+  burst(P_GLINT, ion.x, ion.y, 10, 90, 0.5, 2, 0, 4);
+  if (node.cfg === req) toast(`Bend focused ✓  +${def.focusReward} stability`, C.good, 1.8);
+  else toast(`Bend focused  +${def.focusReward} — now switch to Config ${req}!`, C.warn, 2.2);
+}
+
+/** Ion hit the tube wall: penalty, sparks, and a reset to the start of the current run (safe region). */
+function ionCollision(ion, tube) {
+  const def = game.def;
+  game.stats.collisions++;
+  changeStability(-def.collisionPenalty);
+  sfx.collision();
+  game.shake = Math.max(game.shake, 7);
+  burst(P_SPARK, ion.x, ion.y, 22, 220, 0.55, 2, 300, 0);
+  burst(P_EMBER, ion.x, ion.y, 8, 90, 0.8, 2.5, 120, 1);
+  const req = tube.runs[ion.run].required;
+  toast(`Ion struck the tube wall!  −${def.collisionPenalty} stability — this run needs Config ${req}`, C.bad, 2.6);
+  ion.state = 'resetting';
+  ion.timer = 1.3;
+  ion.s = tube.runs[ion.run].startS + 2;
+  ion.d = 0; ion.vd = 0;
+  ion.vs = def.driftSpeed * 0.4;
+  ion.runTime = 0; ion.runWrong = 0;
+  ion.trailCount = 0;
+}
+
+/** Ion reached its chamber: count the delivery, energize the next node or open the exit. */
+function deliverIon(ion) {
+  const tube = game.tubes[ion.tube];
+  ion.state = 'delivered';
+  ion.status = 'idle';
+  game.deliveries++;
+  game.nodes[tube.node].done = true;
+  game.sinkGlow[ion.tube] = 1;
+  sfx.deliver();
+  burst(P_GLINT, tube.sink.x, tube.sink.y, 40, 200, 1.0, 2.5, 0, 0);
+  burst(P_EMBER, tube.sink.x, tube.sink.y, 20, 120, 1.2, 3, -40, 1);
+  game.shake = Math.max(game.shake, 4);
+  const req = game.def.requiredDeliveries;
+  toast(`Ion delivered to the ${tube.sinkName}! (${game.deliveries}/${req})`, C.gold, 3);
+  const nextIndex = ion.tube + 1;
+  if (nextIndex < game.ions.length) {
+    game.nodes[nextIndex].available = true;
+    game.nodes[nextIndex].flash = 1;
+    game.ions[nextIndex].state = 'waiting';
+    toast(`Node ${nextIndex + 1} is energized — pull a Node ${nextIndex + 1} lever to release ion ${nextIndex + 1}.`, C.node2, 3.5);
+  }
+  if (game.deliveries >= req && !game.exitOpen) {
+    game.exitOpen = true;
+    sfx.gate();
+    toast('The exit is open — walk through the door!', C.gold, 3.5);
+  }
+}
+
+// ---- Water ----
+
+/** Water rises by a fixed step on a fixed schedule driven only by the level clock. */
+function updateWater(dt) {
+  const w = game.water;
+  const def = game.def;
+  if (w.level < 1) {
+    const remaining = w.nextRiseAt - game.levelTime;
+    if (!w.warned && remaining <= 3) {
+      w.warned = true;
+      sfx.warn();
+      toast('Water rises in 3 seconds…', '#7fd0ff', 2);
+    }
+    if (game.levelTime >= w.nextRiseAt) {
+      w.level = Math.min(1, Math.round((w.level + def.waterStep) * 1000) / 1000);
+      w.nextRiseAt += def.waterInterval;
+      w.warned = false;
+      sfx.waterRise();
+      toast(`Water rose to ${Math.round(w.level * 100)}%`, '#7fd0ff', 2);
+      const surf = waterSurfaceY(w.level);
+      for (let i = 0; i < 16; i++) spawnParticle(P_DROP, ROOM_L + Math.random() * (ROOM_R - ROOM_L), surf + 6, (Math.random() - 0.5) * 40, -60 - Math.random() * 60, 0.6, 2, 400, 0.5, 3);
+    }
+  }
+  w.display += (w.level - w.display) * Math.min(1, dt * 1.6);
+
+  for (let i = 0; i < game.levers.length; i++) {
+    const l = game.levers[i];
+    const sub = w.level >= l.threshold - 1e-6;
+    if (sub && !l.submerged) {
+      l.submerged = true;
+      toast(`Lever ${l.label} is now submerged!`, '#7fd0ff', 2.4);
+    }
+    if (l.submerged && Math.random() < dt * 3) {
+      spawnParticle(P_BUBBLE, l.x + (Math.random() - 0.5) * 12, l.y - 6, (Math.random() - 0.5) * 8, -30 - Math.random() * 30, 2.5, 1.5 + Math.random() * 2, -10, 0.3, 3);
+    }
+  }
+}
