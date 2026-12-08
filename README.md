@@ -1,6 +1,6 @@
 # Ember Quadrupole
 
-A 2D physics puzzle built with HTML5 Canvas and vanilla JavaScript. You play a blacksmith's apprentice who pulls levers to alternate a four-pole (quadrupole) magnetic field between **Configuration A** and **Configuration B**, keeping a drifting ion centred as it travels through a winding glass tube. Water rises every 10 seconds and floods the lower control levers.
+A 2D physics puzzle built with HTML5 Canvas and Vanilla JavaScript. You play a blacksmith's apprentice who pulls levers to alternate a four-pole (quadrupole) magnetic field between **Configuration A** and **Configuration B**, keeping a drifting ion centred as it travels through a winding glass tube. Water rises every 10 seconds and floods the lower control levers.
 
 - **Level 1, The First Focus:** a guided tutorial with one quadrupole node, one ion and no charcoal drafts.
 - **Level 2, The Dying Ember:** two independent nodes, two ions, faster drift, moving charcoal drafts and 15% water surges.
