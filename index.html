@@ -2395,3 +2395,135 @@ function drawMeter(x, y, w, h, frac, color, back) {
   ctx.lineWidth = 1;
   ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
 }
+
+function objectiveText() {
+  const ions = game.ions;
+  if (game.exitOpen) return 'Exit open — walk through the door';
+  for (let i = 0; i < ions.length; i++) {
+    const ion = ions[i];
+    if (ion.state === 'delivered' || ion.state === 'locked') continue;
+    if (ion.state === 'waiting') return `Reach a Node ${i + 1} lever and press E to release ion ${i + 1}`;
+    const tube = game.tubes[i];
+    const req = tube.runs[ion.run].required;
+    return `Focus ion ${i + 1} → ${tube.sinkName.toLowerCase()} (this run: Config ${req})`;
+  }
+  return 'Deliver the ions';
+}
+
+function drawHUD(t) {
+  const def = game.def;
+  ctx.fillStyle = 'rgba(12,8,7,0.94)';
+  ctx.fillRect(0, 0, VIEW_W, HUD_H);
+  ctx.fillStyle = '#3a2a20';
+  ctx.fillRect(0, HUD_H - 2, VIEW_W, 2);
+  ctx.fillStyle = 'rgba(255,140,60,0.25)';
+  ctx.fillRect(0, HUD_H - 2, VIEW_W, 1);
+
+  // Row 1: level, objective, deliveries
+  ctx.textAlign = 'left';
+  ctx.font = `bold 13px ${FONT}`;
+  ctx.fillStyle = C.amber;
+  ctx.fillText(`LEVEL ${def.id} · ${def.name}`, 12, 21);
+  ctx.font = `12px ${FONT}`;
+  ctx.fillStyle = C.text;
+  ctx.fillText(objectiveText(), 238, 21);
+  ctx.font = `bold 11px ${MONO}`;
+  ctx.fillStyle = game.deliveries >= def.requiredDeliveries ? C.good : C.gold;
+  ctx.fillText(`DELIVERED ${game.deliveries}/${def.requiredDeliveries}`, 604, 21);
+
+  // Row 2 meters
+  const y2 = 36;
+  ctx.font = `bold 9px ${MONO}`;
+  // stability
+  const stab = game.stability / def.stability;
+  const stabColor = stab > 0.6 ? C.good : stab > 0.35 ? C.warn : C.bad;
+  ctx.fillStyle = C.textDim;
+  ctx.fillText('ION STABILITY', 12, y2 + 4);
+  drawMeter(12, y2 + 8, 150, 12, stab, stabColor);
+  ctx.fillStyle = C.text;
+  ctx.fillText(`${Math.round(game.stability)}`, 166, y2 + 18);
+  if (stab <= 0.35 && Math.sin(t * 10) > 0) {
+    ctx.fillStyle = C.bad;
+    ctx.fillText('UNSTABLE', 100, y2 + 4);
+  }
+  // ion progress
+  let total = 0, done = 0;
+  for (let i = 0; i < game.tubes.length; i++) {
+    const tube = game.tubes[i], ion = game.ions[i];
+    total += tube.length;
+    if (ion.state === 'delivered') done += tube.length;
+    else if (ion.state === 'drifting' || ion.state === 'resetting') done += ion.s;
+  }
+  ctx.fillStyle = C.textDim;
+  ctx.fillText('ION PROGRESS', 196, y2 + 4);
+  drawMeter(196, y2 + 8, 110, 12, done / total, C.amber);
+  ctx.fillStyle = C.text;
+  ctx.fillText(`${Math.round((done / total) * 100)}%`, 310, y2 + 18);
+  // focus quality
+  let focusTxt = '—', focusCol = C.textDim;
+  for (let i = 0; i < game.ions.length; i++) {
+    const ion = game.ions[i];
+    if (ion.state !== 'drifting') continue;
+    const q = 1 - Math.abs(ion.d) / WALL_LIMIT;
+    focusTxt = `${Math.round(q * 100)}%`;
+    focusCol = ion.status === 'wrong' ? C.bad : ion.status === 'anticipate' ? C.warn : C.good;
+  }
+  ctx.fillStyle = C.textDim;
+  ctx.fillText('FOCUS', 344, y2 + 4);
+  ctx.font = `bold 12px ${MONO}`;
+  ctx.fillStyle = focusCol;
+  ctx.fillText(focusTxt, 344, y2 + 19);
+  // water
+  ctx.font = `bold 9px ${MONO}`;
+  const w = game.water;
+  const countdown = w.level >= 1 ? 'MAX' : `↑${Math.max(0, Math.ceil(w.nextRiseAt - game.levelTime))}s`;
+  const urgent = w.level < 1 && w.nextRiseAt - game.levelTime <= 3;
+  ctx.fillStyle = C.textDim;
+  ctx.fillText('WATER', 398, y2 + 4);
+  drawMeter(398, y2 + 8, 90, 12, w.level, '#3aa0c8');
+  ctx.fillStyle = C.text;
+  ctx.fillText(`${Math.round(w.level * 100)}%`, 492, y2 + 18);
+  ctx.fillStyle = urgent && Math.sin(t * 12) > 0 ? C.bad : '#7fd0ff';
+  ctx.font = `bold 11px ${MONO}`;
+  ctx.fillText(countdown, 448, y2 + 4);
+  // field configuration per node
+  ctx.font = `bold 9px ${MONO}`;
+  ctx.fillStyle = C.textDim;
+  ctx.fillText('FIELD', 530, y2 + 4);
+  for (let i = 0; i < game.nodes.length; i++) {
+    const n = game.nodes[i];
+    const ion = game.ions[i];
+    const nx = 530 + i * 70;
+    let st = '', col = C.textDim;
+    if (!n.available) { st = 'DORM'; }
+    else if (ion.state === 'delivered') { st = 'DONE'; col = C.good; }
+    else if (ion.state === 'waiting') { st = 'READY'; col = C.amber; }
+    else if (ion.status === 'wrong') { st = 'DEFOC'; col = C.bad; }
+    else { st = 'FOCUS'; col = C.good; }
+    ctx.fillStyle = 'rgba(30,22,20,1)';
+    ctx.fillRect(nx, y2 + 8, 64, 14);
+    ctx.fillStyle = n.available ? (n.cfg === 'A' ? C.plus : C.minus) : '#5a524d';
+    ctx.font = `bold 10px ${MONO}`;
+    ctx.fillText(`N${i + 1}:${n.cfg}`, nx + 3, y2 + 19);
+    ctx.fillStyle = col;
+    ctx.font = `bold 8px ${MONO}`;
+    ctx.fillText(st, nx + 36, y2 + 19);
+  }
+  // levers
+  const lx0 = 680;
+  ctx.font = `bold 9px ${MONO}`;
+  ctx.fillStyle = C.textDim;
+  ctx.fillText('LEVERS', lx0, y2 + 4);
+  for (let i = 0; i < game.levers.length; i++) {
+    const l = game.levers[i];
+    const bx = lx0 + i * 24;
+    const n = game.nodes[l.node];
+    ctx.fillStyle = l.submerged ? '#1e4a60' : !n.available ? '#3a3533' : (l.node === 0 ? '#6b3a16' : '#1d5a50');
+    ctx.fillRect(bx, y2 + 8, 22, 14);
+    ctx.fillStyle = l.submerged ? '#9fe9ff' : !n.available ? '#8a817a' : C.text;
+    ctx.font = `bold 8px ${MONO}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(l.submerged ? '~~' : l.label, bx + 11, y2 + 18);
+    ctx.textAlign = 'left';
+  }
+  
