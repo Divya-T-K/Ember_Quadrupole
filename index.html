@@ -1732,3 +1732,127 @@ function drawChamberBody(g, x, y, r, label) {
   g.textAlign = 'center';
   g.fillText(label, x, y + r + 16);
 }
+
+/** Static iron housing of a quadrupole node (the poles themselves are animated). */
+function drawNodeHousing(g, node) {
+  const x = node.x, y = node.y;
+  g.fillStyle = 'rgba(0,0,0,0.4)';
+  g.beginPath(); g.arc(x + 4, y + 5, 62, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = '#3d3734';
+  g.lineWidth = 14;
+  g.beginPath(); g.arc(x, y, 56, 0, Math.PI * 2); g.stroke();
+  g.strokeStyle = '#6d6560';
+  g.lineWidth = 2;
+  g.beginPath(); g.arc(x, y, 62, 0, Math.PI * 2); g.stroke();
+  g.beginPath(); g.arc(x, y, 50, 0, Math.PI * 2); g.stroke();
+  g.fillStyle = C.rivet;
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2 + 0.26;
+    g.fillRect(x + Math.cos(a) * 56 - 1.5, y + Math.sin(a) * 56 - 1.5, 3, 3);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Dynamic drawing
+// ---------------------------------------------------------------------------------------------
+
+function drawFurnaceFire(f, i, t) {
+  const mx = f.x + f.w * 0.18, mw = f.w * 0.64, my = f.y + f.h * 0.38, mh = f.h * 0.62 - 6;
+  const bellowsFlare = 0.75 + 0.25 * Math.max(0, -Math.sin(t * 1.7));
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(mx, my - 10, mw, mh + 10);
+  ctx.clip();
+  // molten pool
+  ctx.fillStyle = cachedGrad.molten[i];
+  ctx.beginPath();
+  ctx.ellipse(mx + mw / 2, my + mh - 6, mw / 2 - 2, 7, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = cachedGrad.furnace[i];
+  const tongues = 6;
+  for (let k = 0; k < tongues; k++) {
+    const bx = mx + (k + 0.5) * (mw / tongues);
+    const hgt = mh * 0.6 * bellowsFlare * (0.55 + 0.25 * Math.sin(t * 7.3 + k * 1.7) + 0.2 * Math.sin(t * 13.1 + k * 2.9));
+    const sway = Math.sin(t * 5 + k) * 5;
+    ctx.beginPath();
+    ctx.moveTo(bx - mw / tongues * 0.8, my + mh);
+    ctx.quadraticCurveTo(bx - 6 + sway * 0.5, my + mh - hgt * 0.6, bx + sway, my + mh - hgt);
+    ctx.quadraticCurveTo(bx + 6 + sway * 0.5, my + mh - hgt * 0.6, bx + mw / tongues * 0.8, my + mh);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+  ctx.globalCompositeOperation = 'lighter';
+  drawGlow(GLOW.amber, mx + mw / 2, my + mh * 0.6, mw * 1.1, 0.45 * bellowsFlare);
+  drawGlow(GLOW.red, mx + mw / 2, my + mh - 6, mw * 0.8, 0.35);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;
+}
+
+/** Leather bellows that compress in sync with the furnace flare. */
+function drawBellows(b, t) {
+  const comp = 0.5 + 0.5 * Math.sin(t * 1.7);       // 1 = full, 0 = compressed
+  const h = 22 + comp * 26;
+  const x = b.x, y = b.y;
+  const len = 84;
+  const x0 = b.dir > 0 ? x : x - len;
+  // stand
+  ctx.fillStyle = '#2a1a12';
+  ctx.fillRect(x0 + 10, y - 16, 8, 16);
+  ctx.fillRect(x0 + len - 18, y - 16, 8, 16);
+  // boards
+  const cy = y - 34;
+  ctx.fillStyle = '#5a3a22';
+  ctx.beginPath();
+  if (b.dir < 0) {
+    ctx.moveTo(x0, cy - 4); ctx.lineTo(x0 + len, cy - h / 2); ctx.lineTo(x0 + len, cy + h / 2); ctx.lineTo(x0, cy + 4);
+  } else {
+    ctx.moveTo(x0 + len, cy - 4); ctx.lineTo(x0, cy - h / 2); ctx.lineTo(x0, cy + h / 2); ctx.lineTo(x0 + len, cy + 4);
+  }
+  ctx.closePath();
+  ctx.fill();
+  // leather folds
+  ctx.strokeStyle = '#2e1d12';
+  ctx.lineWidth = 2;
+  for (let k = 1; k < 5; k++) {
+    const fx = x0 + (b.dir < 0 ? k : 5 - k) * (len / 5);
+    const fh = 4 + (h / 2 - 4) * (b.dir < 0 ? k / 5 : (5 - k) / 5);
+    ctx.beginPath(); ctx.moveTo(fx, cy - fh); ctx.lineTo(fx, cy + fh); ctx.stroke();
+  }
+  // nozzle
+  ctx.fillStyle = '#7d7672';
+  const nx = b.dir < 0 ? x0 - 14 : x0 + len;
+  ctx.fillRect(nx, cy - 3, 14, 6);
+  // handle
+  ctx.strokeStyle = '#3a2418';
+  ctx.lineWidth = 4;
+  const hx = b.dir < 0 ? x0 + len : x0;
+  ctx.beginPath(); ctx.moveTo(hx, cy - h / 2); ctx.lineTo(hx + b.dir * 18, cy - h / 2 - 16); ctx.stroke();
+}
+
+/** Animated tube light: a travelling amber pulse, the lit path behind the ion, and wall-danger glow. */
+const DASH_PULSE = [16, 64];
+const DASH_NONE = [];
+function drawTubeDynamic(tube, ion, t) {
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.setLineDash(DASH_PULSE);
+  ctx.lineDashOffset = -t * 70;
+  ctx.strokeStyle = 'rgba(255,140,60,0.16)';
+  ctx.lineWidth = 8;
+  ctx.stroke(tube.path);
+  ctx.setLineDash(DASH_NONE);
+  // lit portion behind the ion = journey progress
+  const sEnd = ion.state === 'delivered' ? tube.length : (ion.state === 'drifting' || ion.state === 'resetting') ? ion.s : 0;
+  if (sEnd > 2) {
+    ctx.strokeStyle = ion.state === 'delivered' ? 'rgba(255,200,110,0.22)' : 'rgba(255,170,80,0.18)';
+    ctx.lineWidth = 20;
+    ctx.beginPath();
+    ctx.moveTo(tube.x[0], tube.y[0]);
+    for (let i = 1; i < tube.n && tube.s[i] <= sEnd; i++) ctx.lineTo(tube.x[i], tube.y[i]);
+    tubeSample(tube, sEnd, sampleTmp);
+    ctx.lineTo(sampleTmp.x, sampleTmp.y);
+    ctx.stroke();
+  }
+  
