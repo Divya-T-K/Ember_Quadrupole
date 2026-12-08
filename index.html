@@ -791,3 +791,137 @@ function updateToasts(dt) {
 }
 
 // ---- Player ----
+
+/** Moves the apprentice with acceleration, gravity, jump buffering/coyote time and water drag. */
+function updatePlayer(dt) {
+  const p = game.player;
+  const dir = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+  const surf = waterSurfaceY(game.water.display);
+  p.inWater = p.y - 10 > surf;
+  if (p.inWater && !p.wasInWater && p.vy > 60) {
+    sfx.splash();
+    for (let i = 0; i < 10; i++) spawnParticle(P_DROP, p.x + (Math.random() - 0.5) * 16, surf, (Math.random() - 0.5) * 120, -80 - Math.random() * 120, 0.7, 2, 600, 0.5, 3);
+  }
+  p.wasInWater = p.inWater;
+
+  const speedMul = p.inWater ? 0.62 : 1;
+  const accel = p.onGround ? 16 : 8;
+  p.vx += (dir * MOVE_SPEED * speedMul - p.vx) * Math.min(1, accel * dt);
+  if (dir !== 0) p.facing = dir;
+
+  p.jumpBuffer = Math.max(0, p.jumpBuffer - dt);
+  p.coyote = p.onGround ? 0.1 : Math.max(0, p.coyote - dt);
+  if (p.jumpBuffer > 0 && p.coyote > 0) {
+    p.vy = -JUMP_V * (p.inWater ? 0.86 : 1);
+    p.jumpBuffer = 0;
+    p.coyote = 0;
+    p.onGround = false;
+    p.squash = 1;
+    sfx.jump();
+  }
+  p.dropTimer = Math.max(0, p.dropTimer - dt);
+  p.vy += GRAVITY * (p.inWater ? 0.6 : 1) * dt;
+  p.vy = Math.min(p.vy, p.inWater ? 300 : 900);
+
+  p.x += p.vx * dt;
+  resolvePlayerX(p);
+  const prevBottom = p.y;
+  p.y += p.vy * dt;
+  const wasGround = p.onGround;
+  p.onGround = false;
+  resolvePlayerY(p, prevBottom);
+  if (p.onGround && !wasGround && p.vy === 0) p.squash = 0.6;
+
+  p.moving = p.onGround && Math.abs(p.vx) > 20;
+  if (p.moving) {
+    p.walkPhase += dt * Math.abs(p.vx) * 0.065;
+    p.stepTimer -= dt;
+    if (p.stepTimer <= 0) { p.stepTimer = p.inWater ? 0.42 : 0.3; sfx.step(); }
+  }
+  p.squash = Math.max(0, p.squash - dt * 5);
+  p.invuln = Math.max(0, p.invuln - dt);
+}
+
+/** Horizontal collision: room walls and solid blocks. */
+function resolvePlayerX(p) {
+  const hw = PLAYER_W / 2;
+  if (p.x - hw < ROOM_L) { p.x = ROOM_L + hw; p.vx = 0; }
+  if (p.x + hw > ROOM_R) { p.x = ROOM_R - hw; p.vx = 0; }
+  const solids = game.def.solids;
+  for (let i = 0; i < solids.length; i++) {
+    const s = solids[i];
+    const top = p.y - PLAYER_H, bottom = p.y;
+    if (bottom <= s.y || top >= s.y + s.h) continue;
+    if (p.x + hw <= s.x || p.x - hw >= s.x + s.w) continue;
+    const penL = p.x + hw - s.x, penR = s.x + s.w - (p.x - hw);
+    if (penL < penR) p.x = s.x - hw; else p.x = s.x + s.w + hw;
+    p.vx = 0;
+  }
+}
+
+/** Vertical collision: floor, ceiling, solid blocks (both faces) and one-way platforms. */
+function resolvePlayerY(p, prevBottom) {
+  const hw = PLAYER_W / 2;
+  if (p.y > FLOOR_Y) { p.y = FLOOR_Y; p.vy = 0; p.onGround = true; p.groundType = 'solid'; }
+  if (p.y - PLAYER_H < ROOM_T) { p.y = ROOM_T + PLAYER_H; if (p.vy < 0) p.vy = 0; }
+  const solids = game.def.solids;
+  for (let i = 0; i < solids.length; i++) {
+    const s = solids[i];
+    if (p.x + hw <= s.x || p.x - hw >= s.x + s.w) continue;
+    const top = p.y - PLAYER_H;
+    if (p.y <= s.y || top >= s.y + s.h) continue;
+    if (prevBottom <= s.y + 0.5) { p.y = s.y; p.vy = 0; p.onGround = true; p.groundType = 'solid'; }
+    else if (p.vy < 0) { p.y = s.y + s.h + PLAYER_H; p.vy = 0; }
+  }
+  if (p.vy < 0 || p.dropTimer > 0) return;
+  const plats = game.def.platforms;
+  for (let i = 0; i < plats.length; i++) {
+    const pl = plats[i];
+    if (p.x + hw - 3 <= pl.x || p.x - hw + 3 >= pl.x + pl.w) continue;
+    if (prevBottom <= pl.y + 0.5 && p.y >= pl.y) {
+      p.y = pl.y; p.vy = 0; p.onGround = true; p.groundType = 'oneway';
+    }
+  }
+}
+
+/** Finds the closest lever the apprentice can reach (stored on game.nearLever). */
+function findNearLever() {
+  const p = game.player;
+  let best = null, bestD = 1e9;
+  for (let i = 0; i < game.levers.length; i++) {
+    const l = game.levers[i];
+    const dx = Math.abs(p.x - l.x);
+    if (dx > INTERACT_RX || Math.abs(p.y - l.y) > INTERACT_RY) continue;
+    if (dx < bestD) { bestD = dx; best = l; }
+  }
+  return best;
+}
+
+function leverInReach(l) {
+  const p = game.player;
+  return Math.abs(p.x - l.x) <= INTERACT_RX && Math.abs(p.y - l.y) <= INTERACT_RY;
+}
+
+// ---- Quadrupole control ----
+
+/** Pulls a lever: validates flood state, node availability and debounce, then switches its node. */
+function interactLever(l) {
+  if (l.cooldown > 0) return;
+  l.cooldown = 0.35;                     // debounce: one input can never cause two switches
+  if (l.submerged) {
+    sfx.clunk();
+    toast(`Lever ${l.label} is submerged — it won't budge. Use a higher lever.`, '#7fd0ff');
+    for (let i = 0; i < 6; i++) spawnParticle(P_BUBBLE, l.x + (Math.random() - 0.5) * 10, l.y - 20, (Math.random() - 0.5) * 10, -40 - Math.random() * 30, 1.4, 2 + Math.random() * 2, -20, 0.5, 3);
+    return;
+  }
+  const node = game.nodes[l.node];
+  if (!node.available) {
+    sfx.clunk();
+    toast(`Node ${l.node + 1} is dormant — deliver ion ${l.node} to the middle chamber first.`, C.warn);
+    return;
+  }
+  l.pulse = 1;
+  sfx.lever();
+  switchNode(node);
+}
+
