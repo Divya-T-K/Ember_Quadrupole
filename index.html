@@ -1598,3 +1598,137 @@ function drawSolid(g, s) {
   g.fillStyle = '#bfae99';
   g.fillRect(s.x, s.y, s.w, 1);
 }
+
+function drawFurnaceBody(g, f) {
+  const cx = f.x + f.w / 2;
+  // chimney hood
+  g.fillStyle = '#2c211d';
+  g.beginPath();
+  g.moveTo(f.x - 8, f.y + 10); g.lineTo(cx - 14, f.y - 50); g.lineTo(cx + 14, f.y - 50); g.lineTo(f.x + f.w + 8, f.y + 10);
+  g.closePath(); g.fill();
+  g.fillStyle = '#231a17';
+  g.fillRect(cx - 14, ROOM_T, 28, f.y - 50 - ROOM_T);
+  // brick body
+  g.fillStyle = '#4a2a1f';
+  g.fillRect(f.x, f.y, f.w, f.h);
+  for (let y = f.y, r = 0; y < f.y + f.h; y += 10, r++) {
+    for (let x = f.x + (r % 2 ? 0 : 9); x < f.x + f.w; x += 18) {
+      g.fillStyle = r % 3 ? '#5b3324' : '#663a28';
+      g.fillRect(x, y + 1, Math.min(16, f.x + f.w - x), 8);
+    }
+  }
+  // mouth (arched)
+  const mx = f.x + f.w * 0.18, mw = f.w * 0.64, my = f.y + f.h * 0.38, mh = f.h * 0.62 - 6;
+  g.fillStyle = '#120806';
+  g.beginPath();
+  g.moveTo(mx, my + mh);
+  g.lineTo(mx, my + mw / 2.5);
+  g.quadraticCurveTo(mx + mw / 2, my - mw / 4, mx + mw, my + mw / 2.5);
+  g.lineTo(mx + mw, my + mh);
+  g.closePath(); g.fill();
+  g.strokeStyle = '#2b1710';
+  g.lineWidth = 4;
+  g.stroke();
+}
+
+function drawAnvil(g, x, y) {
+  g.fillStyle = '#2a2523';
+  g.fillRect(x - 10, y - 18, 20, 18);
+  g.fillStyle = '#4a4442';
+  g.beginPath();
+  g.moveTo(x - 28, y - 30); g.lineTo(x + 20, y - 30); g.quadraticCurveTo(x + 34, y - 30, x + 38, y - 24);
+  g.lineTo(x + 16, y - 22); g.lineTo(x + 12, y - 18); g.lineTo(x - 12, y - 18); g.lineTo(x - 18, y - 24); g.closePath();
+  g.fill();
+  g.fillStyle = '#8a827c';
+  g.fillRect(x - 26, y - 30, 44, 2);
+}
+
+function drawToolRack(g, x, y) {
+  g.fillStyle = '#3a2418';
+  g.fillRect(x, y, 70, 6);
+  g.strokeStyle = '#6a625d';
+  g.lineWidth = 2;
+  for (let i = 0; i < 4; i++) {
+    const tx = x + 10 + i * 16;
+    g.beginPath(); g.moveTo(tx, y + 6); g.lineTo(tx, y + 34 + (i % 2) * 6); g.stroke();
+    g.fillStyle = '#5a524d';
+    if (i % 2) g.fillRect(tx - 5, y + 34, 10, 6); else g.fillRect(tx - 2, y + 30, 4, 10);
+  }
+}
+
+/** Static glass tube: shadow, rim, glass body, iron collars, and (Level 1) A/B run markers. */
+function drawTubeStatic(g, tube, hints) {
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+  g.save();
+  g.translate(3, 4);
+  g.strokeStyle = 'rgba(0,0,0,0.35)';
+  g.lineWidth = TUBE_HALF * 2 + 6;
+  g.stroke(tube.path);
+  g.restore();
+  g.strokeStyle = '#4d4541';
+  g.lineWidth = TUBE_HALF * 2 + 6;
+  g.stroke(tube.path);
+  g.strokeStyle = '#2a201d';
+  g.lineWidth = TUBE_HALF * 2;
+  g.stroke(tube.path);
+  g.strokeStyle = 'rgba(255,235,215,0.06)';
+  g.lineWidth = TUBE_HALF * 2 - 10;
+  g.stroke(tube.path);
+  g.strokeStyle = 'rgba(255,170,110,0.07)';
+  g.lineWidth = TUBE_HALF * 2 - 4;
+  g.stroke(tube.path);
+  g.setLineDash([3, 7]);
+  g.strokeStyle = 'rgba(255,210,160,0.16)';
+  g.lineWidth = 1;
+  g.stroke(tube.path);
+  g.setLineDash([]);
+  // collars
+  for (let s = 30; s < tube.length - 20; s += 64) {
+    tubeSample(tube, s, sampleTmp);
+    const ox = sampleTmp.nx * (TUBE_HALF + 4), oy = sampleTmp.ny * (TUBE_HALF + 4);
+    g.strokeStyle = '#6d6560';
+    g.lineWidth = 5;
+    g.lineCap = 'butt';
+    g.beginPath(); g.moveTo(sampleTmp.x - ox, sampleTmp.y - oy); g.lineTo(sampleTmp.x + ox, sampleTmp.y + oy); g.stroke();
+    g.strokeStyle = '#a89c92';
+    g.lineWidth = 1;
+    g.beginPath(); g.moveTo(sampleTmp.x - ox, sampleTmp.y - oy); g.lineTo(sampleTmp.x + ox, sampleTmp.y + oy); g.stroke();
+  }
+  g.lineCap = 'round';
+  if (hints) {
+    for (let r = 0; r < tube.runs.length; r++) {
+      const run = tube.runs[r];
+      const lx = run.midX + (run.horiz ? 0 : 30), ly = run.midY + (run.horiz ? -28 : 0);
+      g.fillStyle = 'rgba(12,8,7,0.85)';
+      g.beginPath(); pathRoundRect(g, lx - 9, ly - 9, 18, 18, 4); g.fill();
+      g.strokeStyle = run.required === 'A' ? 'rgba(255,140,60,0.8)' : 'rgba(120,180,255,0.8)';
+      g.lineWidth = 1.5;
+      g.stroke();
+      g.fillStyle = run.required === 'A' ? '#ffb070' : '#a8cfff';
+      g.font = `bold 11px ${MONO}`;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(run.required, lx, ly + 1);
+    }
+  }
+  g.textBaseline = 'alphabetic';
+}
+
+function drawChamberBody(g, x, y, r, label) {
+  g.fillStyle = 'rgba(0,0,0,0.4)';
+  g.beginPath(); g.arc(x + 3, y + 4, r + 6, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#5a524d';
+  g.beginPath(); g.arc(x, y, r + 6, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#16100f';
+  g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+  g.fillStyle = C.rivet;
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    g.fillRect(x + Math.cos(a) * (r + 3) - 1, y + Math.sin(a) * (r + 3) - 1, 2, 2);
+  }
+  g.fillStyle = C.textDim;
+  g.font = `bold 8px ${FONT}`;
+  g.textAlign = 'center';
+  g.fillText(label, x, y + r + 16);
+}
