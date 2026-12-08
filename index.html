@@ -1324,3 +1324,128 @@ function update(dt) {
   game.nearLever = findNearLever();
   game.shake = Math.max(0, game.shake - dt * 30);
   if (game.exitOpen) game.exitAnim = Math.min(1, game.exitAnim + dt * 1.2);
+
+  // ion hum follows the most active drifting ion
+  let hum = 0, off = 0;
+  for (let i = 0; i < game.ions.length; i++) {
+    const ion = game.ions[i];
+    if (ion.state === 'drifting') { hum = clamp(ion.vs / def.driftSpeed, 0, 1); off = Math.abs(ion.d); }
+  }
+  updateHum(hum, off, dt);
+
+  // --- win / lose ---
+  if (game.stability <= 0) {
+    loseLevel('ION DESTABILIZED', 'Ion stability reached zero. Keep the ion centred and avoid the charcoal drafts.');
+    return;
+  }
+  const flooded = floodedNode();
+  if (flooded >= 0) {
+    loseLevel('CONTROLS FLOODED', `Every lever for Node ${flooded + 1} is under water, so its ion can no longer be focused.`);
+    return;
+  }
+  if (game.exitOpen && game.exitAnim > 0.6) {
+    const p = game.player, e = def.exit;
+    if (p.x + PLAYER_W / 2 > e.x + 6 && p.x - PLAYER_W / 2 < e.x + e.w && p.y > e.y + 10 && p.y - PLAYER_H < e.y + e.h) winLevel();
+  }
+}
+
+/** Furnace sparks, bellows puffs and steam where water meets hot iron. */
+function updateAmbientEffects(dt) {
+  const def = game.def;
+  const surf = waterSurfaceY(game.water.display);
+  for (let i = 0; i < def.furnaces.length; i++) {
+    const f = def.furnaces[i];
+    if (Math.random() < dt * 6) {
+      spawnParticle(P_SPARK, f.x + f.w * (0.3 + Math.random() * 0.4), f.y + f.h * 0.55, (Math.random() - 0.5) * 50, -80 - Math.random() * 90, 0.9, 1.5, 120, 0.4, Math.random() < 0.5 ? 0 : 1);
+    }
+    if (surf < f.y + f.h - 4 && Math.random() < dt * 14) {
+      spawnParticle(P_STEAM, f.x + Math.random() * f.w, Math.max(surf, f.y) - 2, (Math.random() - 0.5) * 20, -30 - Math.random() * 30, 1.8, 8 + Math.random() * 8, -12, 0.4, 5);
+    }
+  }
+  if (game.water.display > 0.02 && Math.random() < dt * 2.5) {
+    spawnParticle(P_STEAM, ROOM_L + Math.random() * (ROOM_R - ROOM_L), surf - 2, (Math.random() - 0.5) * 10, -14, 2.2, 6 + Math.random() * 6, -6, 0.3, 5);
+  }
+  // Bellows cycle: a puff (and sound) at the start of each compression stroke.
+  const ph = Math.sin(game.time * 1.7);
+  if (game.bellowsPrev >= 0 && ph < 0) {
+    sfx.bellows();
+    for (let i = 0; i < def.bellows.length; i++) {
+      const b = def.bellows[i];
+      const nx = b.x + b.dir * -6;
+      for (let k = 0; k < 6; k++) spawnParticle(P_SMOKE, nx, b.y - 34, b.dir * -(60 + Math.random() * 60), (Math.random() - 0.5) * 20, 0.8, 6 + Math.random() * 5, -10, 1.5, 0);
+    }
+  }
+  game.bellowsPrev = ph;
+}
+
+// =============================================================================================
+// 6. RENDERING
+// =============================================================================================
+
+const cachedGrad = { water: null, furnace: [], molten: [] };
+
+/** Gradients at fixed world positions are built once per level (not every frame). */
+function buildLevelGradients() {
+  const top = waterSurfaceY(1);
+  const wg = ctx.createLinearGradient(0, top, 0, VIEW_H);
+  wg.addColorStop(0, 'rgba(60,150,180,0.46)');
+  wg.addColorStop(0.5, 'rgba(26,90,120,0.58)');
+  wg.addColorStop(1, 'rgba(10,40,60,0.75)');
+  cachedGrad.water = wg;
+  cachedGrad.furnace.length = 0;
+  cachedGrad.molten.length = 0;
+  const def = game.def;
+  for (let i = 0; i < def.furnaces.length; i++) {
+    const f = def.furnaces[i];
+    const my = f.y + f.h * 0.38;
+    const g = ctx.createLinearGradient(0, f.y + f.h, 0, my);
+    g.addColorStop(0, '#fff1b0');
+    g.addColorStop(0.35, '#ffb347');
+    g.addColorStop(0.75, '#ff5a1f');
+    g.addColorStop(1, 'rgba(200,40,20,0)');
+    cachedGrad.furnace.push(g);
+    const m = ctx.createLinearGradient(f.x, 0, f.x + f.w, 0);
+    m.addColorStop(0, '#9a1c0c');
+    m.addColorStop(0.5, '#ffcf6a');
+    m.addColorStop(1, '#9a1c0c');
+    cachedGrad.molten.push(m);
+  }
+}
+
+/** Draws all static scenery for the current level into the background cache. */
+function buildBackground() {
+  bgCanvas.width = canvas.width;
+  bgCanvas.height = canvas.height;
+  const g = bgCanvas.getContext('2d');
+  g.setTransform(renderScale, 0, 0, renderScale, 0, 0);
+  const def = game.def;
+  const rng = mulberry32(1337 + def.id * 97);
+
+  // Back wall
+  const wall = g.createLinearGradient(0, 0, 0, VIEW_H);
+  wall.addColorStop(0, '#1b1413');
+  wall.addColorStop(0.6, '#241a17');
+  wall.addColorStop(1, '#2c1e18');
+  g.fillStyle = wall;
+  g.fillRect(0, 0, VIEW_W, VIEW_H);
+  for (let row = 0, y = ROOM_T; y < FLOOR_Y; row++, y += 22) {
+    const off = row % 2 ? 0 : 23;
+    for (let x = ROOM_L - off; x < ROOM_R; x += 46) {
+      const shade = 22 + Math.floor(rng() * 14);
+      g.fillStyle = `rgb(${shade + 10},${shade},${shade - 4})`;
+      g.fillRect(x + 1, y + 1, 44, 20);
+      g.fillStyle = 'rgba(255,255,255,0.03)';
+      g.fillRect(x + 1, y + 1, 44, 2);
+      if (rng() < 0.08) { g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(x + 6 + rng() * 20, y + 6, 10, 2); }
+    }
+  }
+  // warm light bloom from the furnaces onto the back wall
+  for (let i = 0; i < def.furnaces.length; i++) {
+    const f = def.furnaces[i];
+    const rg = g.createRadialGradient(f.x + f.w / 2, f.y + f.h * 0.6, 10, f.x + f.w / 2, f.y + f.h * 0.6, 260);
+    rg.addColorStop(0, 'rgba(255,110,30,0.22)');
+    rg.addColorStop(1, 'rgba(255,110,30,0)');
+    g.fillStyle = rg;
+    g.fillRect(0, 0, VIEW_W, VIEW_H);
+  }
+  
