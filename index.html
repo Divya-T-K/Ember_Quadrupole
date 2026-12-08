@@ -661,3 +661,133 @@ function createIon(tubeIndex, initialState) {
 }
 
 function waterSurfaceY(level) { return FLOOR_Y - level * WATER_MAX_H; }
+
+/** Resets every piece of mutable gameplay state for level `index`. Used by start, restart and continue. */
+function loadLevel(index) {
+  const def = LEVELS[index];
+  game.levelIndex = index;
+  game.def = def;
+  if (!def._tubes) def._tubes = def.tubes.map(buildTube);
+  game.tubes = def._tubes;
+  game.time = 0;
+  game.levelTime = 0;
+  game.stability = def.stability;
+  game.deliveries = 0;
+  game.nodes = def.nodes.map((n, i) => ({ index: i, x: n.x, y: n.y, cfg: 'A', available: i === 0, done: false, flash: 0, wrongFlash: 0 }));
+  game.ions = game.tubes.map((t, i) => createIon(i, i === 0 ? 'waiting' : 'locked'));
+  game.levers = def.levers.map((l, i) => {
+    const threshold = (FLOOR_Y - (l.y - 12)) / WATER_MAX_H;
+    return { index: i, x: l.x, y: l.y, node: l.node, label: l.label, threshold, upper: threshold > 1,
+      submerged: false, cooldown: 0, angle: -0.55, pulse: 0 };
+  });
+  game.drafts = def.drafts.map((d) => ({ ...d, x: d.ax, y: d.ay, len: Math.hypot(d.bx - d.ax, d.by - d.ay),
+    active: false, warn: false, intensity: 0, emit: 0 }));
+  game.water.level = 0;
+  game.water.display = 0;
+  game.water.nextRiseAt = def.waterInterval;
+  game.water.warned = false;
+  game.player = {
+    x: def.playerStartX, y: FLOOR_Y, vx: 0, vy: 0, onGround: true, groundType: 'solid', facing: 1,
+    walkPhase: 0, moving: false, jumpBuffer: 0, coyote: 0, dropTimer: 0, invuln: 0, inWater: false,
+    stepTimer: 0, wasInWater: false, squash: 0,
+  };
+  game.exitOpen = false;
+  game.exitAnim = 0;
+  game.loseReason = '';
+  game.loseTitle = '';
+  game.stats.collisions = 0; game.stats.goodSwitches = 0; game.stats.badSwitches = 0;
+  game.stats.draftHits = 0; game.stats.focused = 0; game.stats.time = 0;
+  game.tutorial.step = 0;
+  game.tutorial.timer = 0;
+  game.shake = 0;
+  game.bellowsPrev = 0;
+  game.draftWarn = 0;
+  game.nearLever = null;
+  game.noInteractToastAt = -9;
+  game.sinkGlow[0] = 0; game.sinkGlow[1] = 0;
+  accumulator = 0;
+  clearParticles();
+  clearToasts();
+  buildLevelGradients();
+  bgDirty = true;
+}
+
+// =============================================================================================
+// 5. SIMULATION
+// =============================================================================================
+
+// ---- Particle pool (pre-allocated; no allocation during play) ----
+const particles = [];
+for (let i = 0; i < PARTICLE_MAX; i++) {
+  particles.push({ on: false, kind: 0, x: 0, y: 0, vx: 0, vy: 0, life: 0, max: 1, size: 1, grav: 0, drag: 0, color: 0 });
+}
+let particleCursor = 0;
+const P_SPARK = 0, P_EMBER = 1, P_SMOKE = 2, P_STEAM = 3, P_BUBBLE = 4, P_DROP = 5, P_GLINT = 6;
+const P_COLORS = ['#ffd27a', '#ff8a2a', '#ff4a2a', '#9fe9ff', '#7fe08a', '#ffffff', '#5aa8ff'];
+
+function spawnParticle(kind, x, y, vx, vy, life, size, grav, drag, color) {
+  let p = null;
+  for (let k = 0; k < PARTICLE_MAX; k++) {
+    const c = particles[(particleCursor + k) % PARTICLE_MAX];
+    if (!c.on) { p = c; particleCursor = (particleCursor + k + 1) % PARTICLE_MAX; break; }
+  }
+  if (!p) { p = particles[particleCursor]; particleCursor = (particleCursor + 1) % PARTICLE_MAX; }
+  p.on = true; p.kind = kind; p.x = x; p.y = y; p.vx = vx; p.vy = vy;
+  p.life = life; p.max = life; p.size = size; p.grav = grav; p.drag = drag; p.color = color;
+}
+
+function burst(kind, x, y, count, speed, life, size, grav, color) {
+  for (let i = 0; i < count; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const v = speed * (0.35 + Math.random() * 0.65);
+    spawnParticle(kind, x, y, Math.cos(a) * v, Math.sin(a) * v, life * (0.6 + Math.random() * 0.4), size, grav, 1.5, color);
+  }
+}
+
+function clearParticles() { for (let i = 0; i < PARTICLE_MAX; i++) particles[i].on = false; }
+
+function updateParticles(dt) {
+  const surf = waterSurfaceY(game.water.display);
+  for (let i = 0; i < PARTICLE_MAX; i++) {
+    const p = particles[i];
+    if (!p.on) continue;
+    p.life -= dt;
+    if (p.life <= 0) { p.on = false; continue; }
+    p.vy += p.grav * dt;
+    const damp = 1 - Math.min(1, p.drag * dt);
+    p.vx *= damp; p.vy *= damp;
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    if (p.kind === P_BUBBLE && p.y < surf) p.on = false;
+    if (p.kind === P_DROP && p.y > surf && p.vy > 0) p.on = false;
+  }
+}
+
+// ---- Toast messages (fixed pool) ----
+const TOAST_MAX = 4;
+const toasts = [];
+for (let i = 0; i < TOAST_MAX; i++) toasts.push({ on: false, text: '', color: '#fff', life: 0, max: 1, born: 0 });
+let toastSeq = 0;
+
+/** Shows a short floating feedback message near the top of the room. */
+function toast(text, color, life) {
+  let slot = toasts[0];
+  for (let i = 0; i < TOAST_MAX; i++) {
+    if (!toasts[i].on) { slot = toasts[i]; break; }
+    if (toasts[i].born < slot.born) slot = toasts[i];
+  }
+  slot.on = true; slot.text = text; slot.color = color || C.text;
+  slot.life = life || 2.4; slot.max = slot.life; slot.born = ++toastSeq;
+}
+
+function clearToasts() { for (let i = 0; i < TOAST_MAX; i++) toasts[i].on = false; }
+
+function updateToasts(dt) {
+  for (let i = 0; i < TOAST_MAX; i++) {
+    const t = toasts[i];
+    if (!t.on) continue;
+    t.life -= dt;
+    if (t.life <= 0) t.on = false;
+  }
+}
+
+// ---- Player ----
