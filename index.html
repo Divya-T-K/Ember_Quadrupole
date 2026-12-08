@@ -399,3 +399,123 @@ function startAmbient() {
   src.start(t); lfo.start(t); rumble.start(t);
   audio.ambient = { src, g, lfo, rumble, rg };
 }
+
+/** Fades out and stops the furnace loop (pause, win, lose, menus). */
+function stopAmbient() {
+  if (!audio.ambient || !audio.ctx) { audio.ambient = null; return; }
+  const a = audio.ambient, t = audio.ctx.currentTime;
+  try {
+    a.lfo.stop(t);
+    a.g.gain.cancelScheduledValues(t);
+    a.g.gain.setTargetAtTime(0, t, 0.06);
+    a.rg.gain.cancelScheduledValues(t);
+    a.rg.gain.setTargetAtTime(0, t, 0.06);
+    a.src.stop(t + 0.4);
+    a.rumble.stop(t + 0.4);
+  } catch (err) { /* already stopped */ }
+  audio.ambient = null;
+}
+
+/** Ion drift hum: pitch follows how far the ion is from the tube centre. Throttled updates. */
+function updateHum(intensity, offset, dt) {
+  if (!audio.ctx) return;
+  if (intensity > 0 && !audio.hum) {
+    const ac = audio.ctx;
+    const osc = ac.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.value = 92;
+    const f = ac.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = 480;
+    const g = ac.createGain();
+    g.gain.value = 0;
+    osc.connect(f); f.connect(g); g.connect(audio.master);
+    osc.start();
+    audio.hum = { osc, g };
+    audio.humTimer = 0;
+  }
+  if (!audio.hum) return;
+  audio.humTimer -= dt;
+  if (audio.humTimer > 0) return;
+  audio.humTimer = 0.1;
+  const t = audio.ctx.currentTime;
+  audio.hum.g.gain.setTargetAtTime(intensity * 0.028, t, 0.08);
+  audio.hum.osc.frequency.setTargetAtTime(92 + offset * 16, t, 0.08);
+}
+
+function stopHum() {
+  if (!audio.hum || !audio.ctx) { audio.hum = null; return; }
+  const t = audio.ctx.currentTime;
+  try {
+    audio.hum.g.gain.cancelScheduledValues(t);
+    audio.hum.g.gain.setTargetAtTime(0, t, 0.04);
+    audio.hum.osc.stop(t + 0.3);
+  } catch (err) { /* already stopped */ }
+  audio.hum = null;
+}
+
+function stopAllLoops() { stopAmbient(); stopHum(); }
+
+function setMuted(m) {
+  audio.muted = m;
+  if (audio.ctx && audio.master) audio.master.gain.setTargetAtTime(m ? 0 : MASTER_GAIN, audio.ctx.currentTime, 0.02);
+}
+
+/** Sound-effect palette. */
+const sfx = {
+  click() { tone(880, { type: 'square', gain: 0.03, decay: 0.05, filter: 'lowpass', filterFreq: 2400 }); },
+  hover() { tone(1320, { type: 'sine', gain: 0.015, decay: 0.03 }); },
+  step() { noiseBurst({ gain: 0.018, decay: 0.04, freq: 2600 }); },
+  jump() { tone(260, { gain: 0.04, decay: 0.12, endFreq: 420 }); },
+  splash() { noiseBurst({ gain: 0.07, decay: 0.25, filter: 'lowpass', freq: 1400, endFreq: 300 }); },
+  lever() {
+    noiseBurst({ gain: 0.08, decay: 0.06, freq: 1800 });
+    tone(150, { type: 'square', gain: 0.05, decay: 0.08, filter: 'lowpass', filterFreq: 700 });
+  },
+  clunk() { tone(90, { type: 'square', gain: 0.06, decay: 0.15, filter: 'lowpass', filterFreq: 400 }); noiseBurst({ gain: 0.05, decay: 0.2, filter: 'lowpass', freq: 600 }); },
+  fieldSwitch(cfg) {
+    const a = cfg === 'A' ? 330 : 660, b = cfg === 'A' ? 660 : 330;
+    tone(a, { type: 'triangle', gain: 0.09, decay: 0.22, endFreq: b });
+    tone(a * 1.5, { type: 'sine', gain: 0.04, decay: 0.3, endFreq: b * 1.5, delay: 0.03 });
+    noiseBurst({ gain: 0.05, decay: 0.12, filter: 'bandpass', freq: 3000, q: 2 });
+  },
+  wrongSwitch() {
+    tone(110, { type: 'sawtooth', gain: 0.07, decay: 0.35, filter: 'lowpass', filterFreq: 900 });
+    tone(117, { type: 'sawtooth', gain: 0.07, decay: 0.35, filter: 'lowpass', filterFreq: 900 });
+  },
+  focus() { tone(784, { type: 'sine', gain: 0.06, decay: 0.25 }); tone(1175, { type: 'sine', gain: 0.04, decay: 0.3, delay: 0.07 }); },
+  collision() {
+    noiseBurst({ gain: 0.18, decay: 0.3, freq: 900 });
+    tone(150, { type: 'square', gain: 0.08, decay: 0.3, endFreq: 55, filter: 'lowpass', filterFreq: 800 });
+  },
+  deliver() {
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => tone(f, { type: 'triangle', gain: 0.08, decay: 0.6, delay: i * 0.09 }));
+    noiseBurst({ gain: 0.05, decay: 0.8, filter: 'bandpass', freq: 5000, q: 1.5, delay: 0.1 });
+  },
+  gate() { tone(140, { type: 'triangle', gain: 0.1, decay: 0.9, endFreq: 560, delay: 0.4 }); noiseBurst({ gain: 0.06, decay: 0.7, filter: 'lowpass', freq: 500, delay: 0.4 }); },
+  victory() {
+    [392, 523.25, 659.25, 783.99, 1046.5].forEach((f, i) => tone(f, { type: 'triangle', gain: 0.09, decay: 0.9, delay: i * 0.13 }));
+    tone(130.8, { type: 'sine', gain: 0.1, decay: 1.6, delay: 0.5 });
+  },
+  lose() {
+    tone(330, { type: 'sawtooth', gain: 0.08, decay: 1.2, endFreq: 70, filter: 'lowpass', filterFreq: 900 });
+    noiseBurst({ gain: 0.08, decay: 1.0, filter: 'lowpass', freq: 800, endFreq: 120, delay: 0.1 });
+  },
+  waterRise() {
+    tone(110, { gain: 0.08, decay: 0.8, endFreq: 70 });
+    for (let i = 0; i < 4; i++) tone(500 + i * 140, { gain: 0.02, decay: 0.06, delay: 0.1 + i * 0.09, endFreq: 900 + i * 120 });
+    noiseBurst({ gain: 0.05, decay: 0.9, filter: 'lowpass', freq: 700 });
+  },
+  warn() { tone(880, { type: 'square', gain: 0.03, decay: 0.08 }); tone(880, { type: 'square', gain: 0.03, decay: 0.08, delay: 0.16 }); },
+  draft() {
+    noiseBurst({ gain: 0.08, decay: 0.6, filter: 'bandpass', freq: 400, endFreq: 1600, q: 1.2 });
+    for (let i = 0; i < 5; i++) noiseBurst({ gain: 0.03, decay: 0.03, freq: 3500, delay: 0.05 + i * 0.07 });
+  },
+  hit() { noiseBurst({ gain: 0.14, decay: 0.35, filter: 'lowpass', freq: 1500 }); tone(200, { type: 'square', gain: 0.06, decay: 0.25, endFreq: 80, filter: 'lowpass', filterFreq: 900 }); },
+  bellows() { noiseBurst({ gain: 0.045, decay: 0.7, attack: 0.25, filter: 'bandpass', freq: 260, endFreq: 900, q: 0.8 }); },
+  release() { tone(220, { type: 'sine', gain: 0.07, decay: 0.5, endFreq: 440 }); },
+};
+
+// =============================================================================================
+// 4. GAME STATE, LEVEL LOADING & TUBE GEOMETRY
+// =============================================================================================
