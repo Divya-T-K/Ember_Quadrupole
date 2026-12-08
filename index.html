@@ -266,3 +266,136 @@ function makeGlow(r, g, b, size) {
   x.fillRect(0, 0, size, size);
   return c;
 }
+
+const GLOW = {
+  amber: makeGlow(255, 150, 50, 128),
+  red: makeGlow(255, 60, 30, 128),
+  blue: makeGlow(90, 170, 255, 128),
+  green: makeGlow(120, 240, 140, 128),
+  white: makeGlow(255, 240, 220, 128),
+  teal: makeGlow(80, 220, 200, 128),
+  smoke: makeGlow(40, 34, 32, 64),
+  steam: makeGlow(220, 228, 235, 64),
+};
+
+/** Draws a cached glow sprite centred on (x, y). Caller sets the composite mode. */
+function drawGlow(sprite, x, y, radius, alpha) {
+  if (alpha <= 0.003) return;
+  ctx.globalAlpha = alpha > 1 ? 1 : alpha;
+  ctx.drawImage(sprite, x - radius, y - radius, radius * 2, radius * 2);
+}
+
+// =============================================================================================
+// 3. AUDIO — everything synthesized with the Web Audio API (no files)
+// =============================================================================================
+
+const audio = { ctx: null, master: null, noise: null, muted: false, ambient: null, hum: null, humTimer: 0 };
+const MASTER_GAIN = 0.6;
+
+/** Creates/resumes the AudioContext. Must be called from a user gesture (browser autoplay rules). */
+function ensureAudio() {
+  try {
+    if (!audio.ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      audio.ctx = new AC();
+      audio.master = audio.ctx.createGain();
+      audio.master.gain.value = audio.muted ? 0 : MASTER_GAIN;
+      audio.master.connect(audio.ctx.destination);
+      const len = audio.ctx.sampleRate * 2;
+      const buf = audio.ctx.createBuffer(1, len, audio.ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      audio.noise = buf;
+    }
+    if (audio.ctx.state === 'suspended') audio.ctx.resume();
+  } catch (err) {
+    audio.ctx = null;
+  }
+}
+
+function canPlay() { return !!audio.ctx && !audio.muted; }
+
+/** One enveloped oscillator voice with optional pitch sweep and filter. */
+function tone(freq, o) {
+  if (!canPlay()) return;
+  const ac = audio.ctx;
+  const type = o.type || 'sine', gain = o.gain || 0.1, attack = o.attack || 0.005;
+  const decay = o.decay || 0.3, delay = o.delay || 0;
+  const t0 = ac.currentTime + delay;
+  const osc = ac.createOscillator();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, t0);
+  if (o.endFreq) osc.frequency.exponentialRampToValueAtTime(o.endFreq, t0 + attack + decay);
+  const g = ac.createGain();
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(gain, t0 + attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + attack + decay);
+  let node = osc;
+  if (o.filter) {
+    const f = ac.createBiquadFilter();
+    f.type = o.filter;
+    f.frequency.value = o.filterFreq || 1000;
+    osc.connect(f);
+    node = f;
+  }
+  node.connect(g);
+  g.connect(audio.master);
+  osc.start(t0);
+  osc.stop(t0 + attack + decay + 0.05);
+}
+
+/** Filtered white-noise burst (whooshes, hisses, crackles, impacts). */
+function noiseBurst(o) {
+  if (!canPlay()) return;
+  const ac = audio.ctx;
+  const t0 = ac.currentTime + (o.delay || 0);
+  const decay = o.decay || 0.2, attack = o.attack || 0.004;
+  const src = ac.createBufferSource();
+  src.buffer = audio.noise;
+  const f = ac.createBiquadFilter();
+  f.type = o.filter || 'highpass';
+  f.frequency.setValueAtTime(o.freq || 1000, t0);
+  if (o.endFreq) f.frequency.exponentialRampToValueAtTime(o.endFreq, t0 + attack + decay);
+  if (o.q) f.Q.value = o.q;
+  const g = ac.createGain();
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(o.gain || 0.1, t0 + attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + attack + decay);
+  src.connect(f);
+  f.connect(g);
+  g.connect(audio.master);
+  src.start(t0, Math.random());
+  src.stop(t0 + attack + decay + 0.05);
+}
+
+/** Looping furnace roar + low rumble. Only runs while a level is actively being played. */
+function startAmbient() {
+  if (!audio.ctx || audio.ambient) return;
+  const ac = audio.ctx, t = ac.currentTime;
+  const src = ac.createBufferSource();
+  src.buffer = audio.noise;
+  src.loop = true;
+  const lp = ac.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.value = 360;
+  const g = ac.createGain();
+  g.gain.setValueAtTime(0, t);
+  g.gain.setTargetAtTime(0.075, t, 0.5);
+  const lfo = ac.createOscillator();
+  lfo.frequency.value = 0.31;
+  const lfoGain = ac.createGain();
+  lfoGain.gain.value = 0.025;
+  lfo.connect(lfoGain);
+  lfoGain.connect(g.gain);
+  const rumble = ac.createOscillator();
+  rumble.type = 'sine';
+  rumble.frequency.value = 46;
+  const rg = ac.createGain();
+  rg.gain.setValueAtTime(0, t);
+  rg.gain.setTargetAtTime(0.04, t, 0.5);
+  src.connect(lp); lp.connect(g); g.connect(audio.master);
+  rumble.connect(rg); rg.connect(audio.master);
+  src.start(t); lfo.start(t); rumble.start(t);
+  audio.ambient = { src, g, lfo, rumble, rg };
+}
