@@ -1855,4 +1855,135 @@ function drawTubeDynamic(tube, ion, t) {
     ctx.lineTo(sampleTmp.x, sampleTmp.y);
     ctx.stroke();
   }
+  // wall danger glow where the ion is drifting off-centre
+  if (ion.state === 'drifting') {
+    const off = Math.abs(ion.d);
+    if (off > 5) {
+      tubeSample(tube, ion.s, sampleTmp);
+      const sg = Math.sign(ion.d);
+      const wx = sampleTmp.x + sampleTmp.nx * sg * TUBE_HALF;
+      const wy = sampleTmp.y + sampleTmp.ny * sg * TUBE_HALF;
+      drawGlow(GLOW.red, wx, wy, 26, (off - 5) / (WALL_LIMIT - 5));
+    }
+  }
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.lineCap = 'butt';
+}
+
+/** Chamber glass: swirling source, glowing sink after delivery. */
+function drawChambers(t) {
+  for (let i = 0; i < game.tubes.length; i++) {
+    const tube = game.tubes[i];
+    if (i === 0) drawChamberGlass(tube.source.x, tube.source.y, 22, 0.3, t, false);
+    const delivered = game.ions[i].state === 'delivered';
+    drawChamberGlass(tube.sink.x, tube.sink.y, 24, delivered ? 1 : 0.12, t, delivered);
+  }
+}
+
+function drawChamberGlass(x, y, r, glow, t, filled) {
+  ctx.globalCompositeOperation = 'lighter';
+  drawGlow(filled ? GLOW.amber : GLOW.amber, x, y, r * (filled ? 3.2 : 1.6), glow * (filled ? 0.7 + 0.15 * Math.sin(t * 3) : 0.6));
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.strokeStyle = filled ? 'rgba(255,210,140,0.9)' : 'rgba(255,190,140,0.35)';
+  ctx.lineWidth = 1.5;
+  for (let k = 0; k < 3; k++) {
+    const a = t * (1.2 + k * 0.4) + k * 2;
+    ctx.beginPath();
+    ctx.arc(x, y, r * (0.45 + k * 0.17), a, a + 1.6);
+    ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(255,255,255,0.12)';
+  ctx.beginPath(); ctx.arc(x - r * 0.35, y - r * 0.35, r * 0.25, 0, Math.PI * 2); ctx.fill();
+  if (filled) {
+    ctx.fillStyle = C.gold;
+    ctx.font = `bold 14px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('✓', x, y + 1);
+    ctx.textBaseline = 'alphabetic';
+  }
+}
+
+/**
+ * Quadrupole node: four pole pieces with live polarity, animated hyperbolic field lines flowing
+ * from + to −, focus/defocus force arrows, a switch flash and a status plate.
+ */
+const DASH_FIELD = [6, 8];
+function drawNode(node, t) {
+  const x = node.x, y = node.y;
+  const on = node.available;
+  const hover = game.hover.node === node;
+  // poles: index 0 right, 1 down, 2 left, 3 up. Config A => horizontal poles positive.
+  for (let i = 0; i < 4; i++) {
+    const horizontal = i % 2 === 0;
+    const positive = (node.cfg === 'A') === horizontal;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(i * Math.PI / 2);
+    ctx.fillStyle = on ? (positive ? '#8a2c12' : '#1f3550') : '#3a3533';
+    ctx.beginPath();
+    ctx.moveTo(48, -15); ctx.lineTo(48, 15); ctx.lineTo(24, 7);
+    ctx.quadraticCurveTo(18, 0, 24, -7);
+    ctx.closePath();
+    ctx.fill();
+    // coil windings
+    ctx.strokeStyle = on ? C.copper : '#5a4a40';
+    ctx.lineWidth = 2;
+    for (let k = 0; k < 4; k++) { ctx.beginPath(); ctx.moveTo(32 + k * 4, -11 + k * 1.5); ctx.lineTo(32 + k * 4, 11 - k * 1.5); ctx.stroke(); }
+    // pole tip
+    ctx.fillStyle = on ? (positive ? C.plus : C.minus) : '#6a625d';
+    ctx.beginPath(); ctx.moveTo(24, 7); ctx.quadraticCurveTo(18, 0, 24, -7); ctx.lineTo(27, -6); ctx.quadraticCurveTo(22, 0, 27, 6); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+  if (on) {
+    ctx.globalCompositeOperation = 'lighter';
+    const pulse = 0.55 + 0.2 * Math.sin(t * 4) + node.flash * 0.6;
+    for (let i = 0; i < 4; i++) {
+      const horizontal = i % 2 === 0;
+      const positive = (node.cfg === 'A') === horizontal;
+      const a = i * Math.PI / 2;
+      drawGlow(positive ? GLOW.amber : GLOW.blue, x + Math.cos(a) * 24, y + Math.sin(a) * 24, 22, pulse * 0.7);
+    }
+    // Field lines: hyperbolic arcs from each + tip to its two neighbouring − tips.
+    ctx.setLineDash(DASH_FIELD);
+    ctx.lineDashOffset = -t * 26;
+    ctx.lineWidth = 1.3;
+    for (let i = 0; i < 4; i++) {
+      const horizontal = i % 2 === 0;
+      const positive = (node.cfg === 'A') === horizontal;
+      if (!positive) continue;
+      const a = i * Math.PI / 2;
+      for (let side = -1; side <= 1; side += 2) {
+        const b = a + side * Math.PI / 2;
+        for (let k = 0; k < 3; k++) {
+          const r0 = 26 + k * 7;
+          const sx = x + Math.cos(a + side * 0.18 * (k + 1)) * r0, sy = y + Math.sin(a + side * 0.18 * (k + 1)) * r0;
+          const ex = x + Math.cos(b - side * 0.18 * (k + 1)) * r0, ey = y + Math.sin(b - side * 0.18 * (k + 1)) * r0;
+          const mid = a + side * Math.PI / 4;
+          const cr = 8 + k * 9;
+          ctx.strokeStyle = k === 0 ? 'rgba(255,200,140,0.55)' : 'rgba(255,170,110,0.32)';
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.quadraticCurveTo(x + Math.cos(mid) * cr, y + Math.sin(mid) * cr, ex, ey);
+          ctx.stroke();
+        }
+      }
+    }
+    ctx.setLineDash(DASH_NONE);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    // Force arrows: inward on the focusing axis, outward on the defocusing axis.
+    const focusH = node.cfg === 'A';
+    ctx.strokeStyle = 'rgba(127,224,138,0.85)';
+    ctx.fillStyle = 'rgba(127,224,138,0.85)';
+    ctx.lineWidth = 1.5;
+    drawArrow(focusH ? x - 17 : x, focusH ? y : y - 17, focusH ? x - 8 : x, focusH ? y : y - 8);
+    drawArrow(focusH ? x + 17 : x, focusH ? y : y + 17, focusH ? x + 8 : x, focusH ? y : y + 8);
+    ctx.strokeStyle = 'rgba(255,90,70,0.75)';
+    ctx.fillStyle = 'rgba(255,90,70,0.75)';
+    drawArrow(focusH ? x : x - 7, focusH ? y - 7 : y, focusH ? x : x - 16, focusH ? y - 16 : y);
+    drawArrow(focusH ? x : x + 7, focusH ? y + 7 : y, focusH ? x : x + 16, focusH ? y + 16 : y);
+  }
   
