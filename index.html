@@ -2526,4 +2526,137 @@ function drawHUD(t) {
     ctx.fillText(l.submerged ? '~~' : l.label, bx + 11, y2 + 18);
     ctx.textAlign = 'left';
   }
-  
+  // ion position
+  ctx.font = `bold 9px ${MONO}`;
+  ctx.fillStyle = C.textDim;
+  const posX = 812;
+  ctx.fillText('ION POS', posX, y2 + 4);
+  let act = null;
+  for (let i = 0; i < game.ions.length; i++) {
+    if (game.ions[i].state === 'drifting' || game.ions[i].state === 'resetting' || game.ions[i].state === 'waiting') { act = game.ions[i]; break; }
+  }
+  ctx.fillStyle = C.text;
+  ctx.font = `10px ${MONO}`;
+  ctx.fillText(act ? `${Math.round(act.x)},${Math.round(act.y)}` : '—', posX, y2 + 18);
+  ctx.fillStyle = C.textDim;
+  ctx.fillText(act ? `Δ${act.d >= 0 ? '+' : ''}${act.d.toFixed(1)}` : '', posX + 64, y2 + 18);
+
+  // Draft warning badge
+  if (game.draftWarn > 0) {
+    const a = game.draftWarn > 1 ? 1 : 0.7;
+    if (Math.sin(t * 9) > -0.3) {
+      ctx.fillStyle = `rgba(80,14,8,${0.9 * a})`;
+      ctx.beginPath(); pathRoundRect(ctx, VIEW_W / 2 - 120, HUD_H + 6, 240, 22, 6); ctx.fill();
+      ctx.strokeStyle = game.draftWarn > 1 ? C.bad : C.warn;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = game.draftWarn > 1 ? '#ffb0a0' : C.warn;
+      ctx.font = `bold 11px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(game.draftWarn > 1 ? '⚠ ACTIVE CHARCOAL DRAFT NEARBY' : '⚠ CHARCOAL DRAFT ABOUT TO FLARE', VIEW_W / 2, HUD_H + 21);
+    }
+  }
+}
+
+/** Bottom guidance bar: tutorial step on the left, quick-control reminder on the right. */
+function drawGuideBar() {
+  const tut = game.def.tutorial;
+  const st = game.tutorial;
+  ctx.fillStyle = 'rgba(10,7,6,0.88)';
+  ctx.fillRect(0, VIEW_H - 32, VIEW_W, 32);
+  ctx.fillStyle = 'rgba(255,140,60,0.3)';
+  ctx.fillRect(0, VIEW_H - 32, VIEW_W, 1);
+  ctx.textAlign = 'left';
+  ctx.font = `bold 10px ${MONO}`;
+  ctx.fillStyle = C.amber;
+  const label = game.def.id === 1 ? `TUTORIAL ${st.step + 1}/${tut.length}` : `GUIDE ${st.step + 1}/${tut.length}`;
+  ctx.fillText(label, 12, VIEW_H - 12);
+  ctx.font = `12px ${FONT}`;
+  ctx.fillStyle = C.text;
+  ctx.fillText(tut[st.step].text, 118, VIEW_H - 12);
+}
+
+function drawToasts() {
+  let y = HUD_H + 44;
+  ctx.textAlign = 'center';
+  ctx.font = `bold 13px ${FONT}`;
+  // newest first
+  for (let pass = 0; pass < TOAST_MAX; pass++) {
+    let best = null;
+    for (let i = 0; i < TOAST_MAX; i++) {
+      const tt = toasts[i];
+      if (!tt.on || tt._drawn === toastFrame) continue;
+      if (!best || tt.born > best.born) best = tt;
+    }
+    if (!best) break;
+    best._drawn = toastFrame;
+    const a = Math.min(1, best.life / 0.4, (best.max - best.life) / 0.15 + 0.2);
+    const w = ctx.measureText(best.text).width + 26;
+    ctx.globalAlpha = a;
+    ctx.fillStyle = 'rgba(12,8,7,0.9)';
+    ctx.beginPath(); pathRoundRect(ctx, VIEW_W / 2 - w / 2, y - 15, w, 22, 6); ctx.fill();
+    ctx.strokeStyle = best.color;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = best.color;
+    ctx.fillText(best.text, VIEW_W / 2, y);
+    y += 27;
+  }
+  ctx.globalAlpha = 1;
+  toastFrame++;
+}
+let toastFrame = 1;
+
+// ---------------------------------------------------------------------------------------------
+// Buttons & overlay screens
+// ---------------------------------------------------------------------------------------------
+
+function makeButton(id, label, x, y, w, h, action, opts) {
+  return { id, label, x, y, w, h, action, big: !!(opts && opts.big), danger: !!(opts && opts.danger), hot: 0 };
+}
+
+const BTN = {
+  start: makeButton('start', 'START GAME', VIEW_W / 2 - 130, 380, 260, 52, () => startLevel(0), { big: true }),
+  select: makeButton('select', 'LEVEL SELECT', VIEW_W / 2 - 130, 444, 260, 40, () => goSelect()),
+  lvl1: makeButton('lvl1', '', 120, 190, 340, 250, () => startLevel(0)),
+  lvl2: makeButton('lvl2', '', 500, 190, 340, 250, () => startLevel(1)),
+  back: makeButton('back', '← BACK', 40, 530, 130, 38, () => goTitle()),
+  mute: makeButton('mute', 'MUTE', 724, 6, 64, 22, () => toggleMute()),
+  pause: makeButton('pause', 'PAUSE', 794, 6, 70, 22, () => pauseGame()),
+  restart: makeButton('restart', 'RESTART', 870, 6, 82, 22, () => restartLevel()),
+  resume: makeButton('resume', 'RESUME', VIEW_W / 2 - 110, 262, 220, 44, () => resumeGame(), { big: true }),
+  pRestart: makeButton('pRestart', 'RESTART LEVEL', VIEW_W / 2 - 110, 316, 220, 38, () => restartLevel()),
+  pSelect: makeButton('pSelect', 'LEVEL SELECT', VIEW_W / 2 - 110, 362, 220, 38, () => goSelect()),
+  pMute: makeButton('pMute', 'SOUND: ON', VIEW_W / 2 - 110, 408, 220, 38, () => toggleMute()),
+  wContinue: makeButton('wContinue', 'CONTINUE → LEVEL 2', VIEW_W / 2 - 130, 384, 260, 46, () => startLevel(game.levelIndex + 1), { big: true }),
+  wRestart: makeButton('wRestart', 'RESTART LEVEL', VIEW_W / 2 - 130, 438, 125, 38, () => restartLevel()),
+  wSelect: makeButton('wSelect', 'LEVEL SELECT', VIEW_W / 2 + 5, 438, 125, 38, () => goSelect()),
+  fAgain: makeButton('fAgain', 'PLAY AGAIN', VIEW_W / 2 - 130, 384, 260, 46, () => startLevel(0), { big: true }),
+  lRetry: makeButton('lRetry', 'RETRY LEVEL', VIEW_W / 2 - 130, 384, 260, 46, () => restartLevel(), { big: true, danger: true }),
+  lSelect: makeButton('lSelect', 'LEVEL SELECT', VIEW_W / 2 - 130, 438, 125, 38, () => goSelect()),
+  lTitle: makeButton('lTitle', 'TITLE', VIEW_W / 2 + 5, 438, 125, 38, () => goTitle()),
+};
+
+const SETS = {
+  TITLE: [BTN.start, BTN.select],
+  LEVEL_SELECT: [BTN.lvl1, BTN.lvl2, BTN.back],
+  PLAYING: [BTN.mute, BTN.pause, BTN.restart],
+  PAUSED: [BTN.resume, BTN.pRestart, BTN.pSelect, BTN.pMute],
+  WIN_NEXT: [BTN.wContinue, BTN.wRestart, BTN.wSelect],
+  WIN_FINAL: [BTN.fAgain, BTN.wRestart, BTN.wSelect],
+  LOSE: [BTN.lRetry, BTN.lSelect, BTN.lTitle],
+  NONE: [],
+};
+
+function activeButtons() {
+  if (transition.active) return SETS.NONE;
+  switch (game.state) {
+    case STATE.TITLE: return SETS.TITLE;
+    case STATE.SELECT: return SETS.LEVEL_SELECT;
+    case STATE.PLAYING: return SETS.PLAYING;
+    case STATE.PAUSED: return SETS.PAUSED;
+    case STATE.WIN: return game.levelIndex + 1 < LEVELS.length ? SETS.WIN_NEXT : SETS.WIN_FINAL;
+    case STATE.LOSE: return SETS.LOSE;
+    default: return SETS.NONE;
+  }
+}
