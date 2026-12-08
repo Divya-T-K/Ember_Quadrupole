@@ -1198,3 +1198,129 @@ function updateWater(dt) {
     }
   }
 }
+
+// ---- Charcoal drafts ----
+
+/** Deterministic draft motion (ping-pong) and dormant/warning/active cycle, plus player contact. */
+function updateDrafts(dt) {
+  const t = game.levelTime;
+  const p = game.player;
+  const pcx = p.x, pcy = p.y - PLAYER_H / 2;
+  let warnLevel = 0;
+  for (let i = 0; i < game.drafts.length; i++) {
+    const d = game.drafts[i];
+    const u = (t * d.speed) % (2 * d.len);
+    const f = u < d.len ? u / d.len : 2 - u / d.len;
+    d.x = d.ax + (d.bx - d.ax) * f;
+    d.y = d.ay + (d.by - d.ay) * f;
+    const cycle = d.dormantDur + d.activeDur;
+    const ph = (t + d.phase0) % cycle;
+    const active = ph >= d.dormantDur;
+    d.warn = !active && ph >= d.dormantDur - 1.3;
+    const dist = Math.hypot(d.x - pcx, d.y - pcy);
+    if (active && !d.active && dist < 420) sfx.draft();
+    d.active = active;
+    d.intensity += ((active ? 1 : d.warn ? 0.35 : 0.08) - d.intensity) * Math.min(1, dt * 6);
+
+    d.emit += dt * (active ? 40 : 6);
+    while (d.emit >= 1) {
+      d.emit -= 1;
+      const a = Math.random() * Math.PI * 2, rr = Math.random() * d.r * 0.8;
+      if (active && Math.random() < 0.55) {
+        spawnParticle(P_EMBER, d.x + Math.cos(a) * rr, d.y + Math.sin(a) * rr, (Math.random() - 0.5) * 60, -40 - Math.random() * 60, 0.8, 1.5 + Math.random() * 1.5, -30, 0.8, Math.random() < 0.5 ? 1 : 2);
+      } else {
+        spawnParticle(P_SMOKE, d.x + Math.cos(a) * rr, d.y + Math.sin(a) * rr, (Math.random() - 0.5) * 20, -20 - Math.random() * 25, 1.4, 10 + Math.random() * 10, -10, 0.6, 0);
+      }
+    }
+
+    if ((active || d.warn) && dist < d.r + 140) warnLevel = Math.max(warnLevel, active ? 2 : 1);
+
+    if (active && p.invuln <= 0) {
+      // circle vs AABB contact (slightly forgiving radius)
+      const rr = d.r * 0.82;
+      const cx = clamp(d.x, p.x - PLAYER_W / 2, p.x + PLAYER_W / 2);
+      const cy = clamp(d.y, p.y - PLAYER_H, p.y);
+      if ((d.x - cx) * (d.x - cx) + (d.y - cy) * (d.y - cy) < rr * rr) draftHit(d);
+    }
+  }
+  game.draftWarn = warnLevel;
+}
+
+function draftHit(d) {
+  const p = game.player;
+  const def = game.def;
+  game.stats.draftHits++;
+  changeStability(-def.draftPenalty);
+  p.invuln = 1.6;
+  p.vx = (p.x >= d.x ? 1 : -1) * 280;
+  p.vy = -320;
+  p.onGround = false;
+  game.shake = Math.max(game.shake, 9);
+  sfx.hit();
+  burst(P_EMBER, p.x, p.y - 18, 18, 180, 0.8, 2.5, 200, 1);
+  toast(`A charcoal draft scorched you!  −${def.draftPenalty} ion stability`, C.bad, 2.4);
+}
+
+// ---- Tutorial ----
+
+function updateTutorial(dt) {
+  const tut = game.def.tutorial;
+  const st = game.tutorial;
+  st.timer += dt;
+  if (game.exitOpen && st.step < tut.length - 1) { st.step = tut.length - 1; st.timer = 0; return; }
+  const step = tut[st.step];
+  if (st.step < tut.length - 1 && st.timer >= step.min && step.done(game)) {
+    st.step++;
+    st.timer = 0;
+  }
+}
+
+// ---- Lose checks ----
+
+/** A node whose ion is not yet delivered and whose every lever is flooded can never be operated. */
+function floodedNode() {
+  for (let n = 0; n < game.nodes.length; n++) {
+    const node = game.nodes[n];
+    if (node.done) continue;
+    let usable = false;
+    for (let i = 0; i < game.levers.length; i++) {
+      const l = game.levers[i];
+      if (l.node === n && !l.submerged) { usable = true; break; }
+    }
+    if (!usable) return n;
+  }
+  return -1;
+}
+
+/** One fixed simulation step of the PLAYING state. */
+function update(dt) {
+  game.time += dt;
+  game.levelTime += dt;
+  game.stats.time += dt;
+  const def = game.def;
+
+  updatePlayer(dt);
+  for (let i = 0; i < game.levers.length; i++) {
+    const l = game.levers[i];
+    l.cooldown = Math.max(0, l.cooldown - dt);
+    l.pulse = Math.max(0, l.pulse - dt * 3);
+    const target = game.nodes[l.node].cfg === 'A' ? -0.55 : 0.55;
+    l.angle += (target - l.angle) * Math.min(1, dt * 14);
+  }
+  for (let i = 0; i < game.nodes.length; i++) {
+    const n = game.nodes[i];
+    n.flash = Math.max(0, n.flash - dt * 1.8);
+    n.wrongFlash = Math.max(0, n.wrongFlash - dt * 2);
+  }
+  updateWater(dt);
+  for (let i = 0; i < game.ions.length; i++) updateIon(game.ions[i], dt);
+  updateDrafts(dt);
+  updateParticles(dt);
+  updateAmbientEffects(dt);
+  updateTutorial(dt);
+  for (let i = 0; i < game.sinkGlow.length; i++) {
+    if (game.ions[i] && game.ions[i].state !== 'delivered') game.sinkGlow[i] = Math.max(0, game.sinkGlow[i] - dt);
+  }
+  game.nearLever = findNearLever();
+  game.shake = Math.max(0, game.shake - dt * 30);
+  if (game.exitOpen) game.exitAnim = Math.min(1, game.exitAnim + dt * 1.2);
