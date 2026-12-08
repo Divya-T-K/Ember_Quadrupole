@@ -925,3 +925,137 @@ function interactLever(l) {
   switchNode(node);
 }
 
+/** Alternates a node between Configuration A and B and scores the switch against the ion's path. */
+function switchNode(node) {
+  node.cfg = node.cfg === 'A' ? 'B' : 'A';
+  node.flash = 1;
+  sfx.fieldSwitch(node.cfg);
+  const ion = game.ions[node.index];
+  const tube = game.tubes[node.index];
+  const def = game.def;
+  const desc = node.cfg === 'A' ? 'A (+ left/right)' : 'B (+ top/bottom)';
+  if (ion.state === 'waiting') {
+    ion.state = 'drifting';
+    ion.vs = 0;
+    ion.run = 0;
+    sfx.release();
+    toast(`Node ${node.index + 1} energized: Config ${desc}. The ion is drifting!`, C.amber);
+    return;
+  }
+  if (ion.state === 'delivered') {
+    toast(`Node ${node.index + 1} holds its field — its ion is already delivered.`, C.textDim);
+    return;
+  }
+  if (ion.state !== 'drifting') {
+    toast(`Configuration ${desc}`, C.amber, 1.6);
+    return;
+  }
+  const req = tube.runs[ion.run].required;
+  const next = tube.runs[ion.run + 1];
+  const toNext = next ? next.startS - ion.s : 1e9;
+  const correct = node.cfg === req || (next && toNext <= def.anticipation && node.cfg === next.required);
+  if (correct) {
+    game.stats.goodSwitches++;
+    toast(`Configuration ${desc} — focusing ✓`, C.good, 1.8);
+  } else {
+    game.stats.badSwitches++;
+    node.wrongFlash = 1;
+    changeStability(-def.wrongSwitchPenalty);
+    sfx.wrongSwitch();
+    toast(`Wrong field! Config ${node.cfg} defocuses this run  −${def.wrongSwitchPenalty} stability`, C.bad, 2.2);
+  }
+}
+
+function changeStability(delta) {
+  game.stability = clamp(game.stability + delta, 0, game.def.stability);
+}
+
+// ---- Ions ----
+
+function pushTrail(ion) {
+  ion.trailX[ion.trailHead] = ion.x;
+  ion.trailY[ion.trailHead] = ion.y;
+  ion.trailHead = (ion.trailHead + 1) % TRAIL_N;
+  if (ion.trailCount < TRAIL_N) ion.trailCount++;
+}
+
+/** Places the ion in world space from its path coordinates (s, d). */
+function placeIon(ion, tube, dt) {
+  tubeSample(tube, ion.s, sampleTmp);
+  const nx = sampleTmp.x + sampleTmp.nx * ion.d;
+  const ny = sampleTmp.y + sampleTmp.ny * ion.d;
+  if (dt > 0) { ion.vx = (nx - ion.x) / dt; ion.vy = (ny - ion.y) / dt; }
+  ion.x = nx;
+  ion.y = ny;
+}
+
+/**
+ * Ion physics (fixed timestep). The ion is tracked in tube coordinates: s = arc length along the
+ * centreline, d = signed offset along the local normal. A bellows draft drives s toward the drift
+ * speed. The quadrupole is a linearised electrostatic field: Config A has + poles left/right, so
+ * V = k(x^2 - y^2) and F = -qgradV gives Fx = -kx (focus), Fy = +ky (defocus). Config B is the
+ * reverse. Projecting onto the tube normal N gives F_d = q*k*d*(Ny^2 - Nx^2) for A and
+ * q*k*d*(Nx^2 - Ny^2) for B — so A focuses on vertical runs, B on horizontal runs, and the force
+ * fades to zero through the diagonal part of each bend. Damping and velocity clamps keep it stable.
+ */
+function updateIon(ion, dt) {
+  const tube = game.tubes[ion.tube];
+  const node = game.nodes[tube.node];
+  const def = game.def;
+  ion.flash = Math.max(0, ion.flash - dt * 2);
+
+  if (ion.state === 'locked' || ion.state === 'delivered') return;
+  if (ion.state === 'waiting') {
+    ion.x = tube.source.x + Math.cos(game.time * 2.1 + ion.phase) * 6;
+    ion.y = tube.source.y + Math.sin(game.time * 2.9 + ion.phase) * 5;
+    ion.status = 'idle';
+    tickTrail(ion, dt);
+    return;
+  }
+  if (ion.state === 'resetting') {
+    ion.timer -= dt;
+    placeIon(ion, tube, 0);
+    ion.status = 'idle';
+    if (ion.timer <= 0) ion.state = 'drifting';
+    return;
+  }
+
+  // --- drifting ---
+  tubeSample(tube, ion.s, sampleTmp);
+  const nX = sampleTmp.nx, nY = sampleTmp.ny;
+  const remaining = tube.length - ion.s;
+  const capture = remaining < CAPTURE_LEN;
+
+  // Status for feedback and scoring: focusing / anticipating the next bend / defocusing.
+  const run = tube.runs[ion.run];
+  const next = tube.runs[ion.run + 1];
+  if (capture) ion.status = 'capture';
+  else if (node.cfg === run.required) ion.status = 'focus';
+  else if (next && next.startS - ion.s <= def.anticipation && node.cfg === next.required) ion.status = 'anticipate';
+  else ion.status = 'wrong';
+  ion.runTime += dt;
+  if (ion.status === 'wrong') ion.runWrong += dt;
+
+  const k = def.focusK;
+  const unstable = game.stability < 35 ? 1.7 : 1;
+  const t = game.levelTime;
+  const noise = def.noise * unstable * (Math.sin(1.9 * t + ion.phase) + 0.7 * Math.sin(3.7 * t + 2.3 * ion.phase));
+  let fd;
+  if (capture) {
+    fd = -k * 2.2 * ion.d;                       // the chamber's own field draws the ion in
+  } else {
+    const geom = node.cfg === 'A' ? (nY * nY - nX * nX) : (nX * nX - nY * nY);
+    // geom < 0 focuses, geom > 0 defocuses. A real beam always has a little emittance (offset),
+    // which a defocusing lens amplifies, so a wrong configuration reliably drives the ion into the
+    // wall instead of letting it coast through. Anticipating the next bend is not penalised.
+    const gain = geom <= 0 ? 1 : ion.status === 'anticipate' ? ANTICIPATE_GAIN : DEFOCUS_GAIN;
+    fd = ion.charge * k * ion.d * geom * gain;
+    if (geom > 0.2 && ion.status === 'wrong') fd += ion.charge * k * DEFOCUS_BIAS * geom * Math.sign(ion.d || noise || 1);
+  }
+  const ad = fd / ion.mass - def.damping * ion.vd + noise;
+  ion.vd = clamp(ion.vd + ad * dt, -ION_MAX_VD, ION_MAX_VD);
+  ion.d += ion.vd * dt;
+  const drift = def.driftSpeed * (capture ? 1.4 : 1);
+  ion.vs = clamp(ion.vs + (drift - ion.vs) * 1.8 * dt, 0, def.driftSpeed * 1.6);
+  ion.s += ion.vs * dt;
+  ion.forceD = fd;
