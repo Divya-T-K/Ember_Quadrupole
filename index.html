@@ -2787,3 +2787,562 @@ function drawEmblem(x, y, t) {
   }
   ctx.textBaseline = 'alphabetic';
 }
+
+function drawLevelSelect(t, dt) {
+  drawTitleBackdrop(t);
+  ctx.textAlign = 'center';
+  ctx.font = `900 38px ${FONT}`;
+  ctx.fillStyle = C.amber;
+  ctx.fillText('SELECT A BELLOWS ROOM', VIEW_W / 2, 120);
+  ctx.font = `13px ${FONT}`;
+  ctx.fillStyle = C.textDim;
+  ctx.fillText('Both rooms are open. Click a card or press 1 / 2.', VIEW_W / 2, 150);
+  const cards = [BTN.lvl1, BTN.lvl2];
+  for (let i = 0; i < 2; i++) {
+    const b = cards[i], d = LEVELS[i];
+    drawButton(b, dt);
+    const x = b.x + 22, y = b.y - b.hot * 2;
+    ctx.textAlign = 'left';
+    ctx.font = `bold 12px ${MONO}`;
+    ctx.fillStyle = C.amber;
+    ctx.fillText(`LEVEL ${d.id}`, x, y + 32);
+    ctx.font = `900 24px ${FONT}`;
+    ctx.fillStyle = C.text;
+    ctx.fillText(d.name, x, y + 62);
+    ctx.font = `13px ${FONT}`;
+    ctx.fillStyle = C.textDim;
+    wrapText(d.blurb, x, y + 90, b.w - 44, 18);
+    ctx.font = `11px ${MONO}`;
+    ctx.fillStyle = '#d8c3a8';
+    const lines = [
+      `Ions to deliver   ${d.requiredDeliveries}`,
+      `Quadrupole nodes  ${d.nodes.length}`,
+      `Water             +${Math.round(d.waterStep * 100)}% / ${d.waterInterval}s`,
+      `Charcoal drafts   ${d.drafts.length ? 'ACTIVE (' + d.drafts.length + ')' : 'none'}`,
+      `Ion drift speed   ${d.driftSpeed} px/s`,
+    ];
+    for (let k = 0; k < lines.length; k++) ctx.fillText(lines[k], x, y + 152 + k * 17);
+  }
+  drawButton(BTN.back, dt);
+}
+
+function drawTitleBackdrop(t) {
+  if (!selectBg) {
+    selectBg = ctx.createLinearGradient(0, 0, 0, VIEW_H);
+    selectBg.addColorStop(0, '#0f0a09');
+    selectBg.addColorStop(1, '#2a120b');
+  }
+  ctx.fillStyle = selectBg;
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < titleEmbers.length; i++) {
+    const e = titleEmbers[i];
+    drawGlow(GLOW.amber, e.x + Math.sin(t + e.ph) * 8, e.y, e.s * 4, 0.45);
+  }
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+function wrapText(text, x, y, maxW, lh) {
+  const words = text.split(' ');
+  let line = '';
+  for (let i = 0; i < words.length; i++) {
+    const test = line ? line + ' ' + words[i] : words[i];
+    if (ctx.measureText(test).width > maxW && line) { ctx.fillText(line, x, y); line = words[i]; y += lh; }
+    else line = test;
+  }
+  if (line) ctx.fillText(line, x, y);
+}
+
+function drawPanel(x, y, w, h, border) {
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  ctx.fillStyle = C.panel;
+  ctx.beginPath(); pathRoundRect(ctx, x, y, w, h, 10); ctx.fill();
+  ctx.strokeStyle = border;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+}
+
+function drawPauseScreen(dt) {
+  drawPanel(VIEW_W / 2 - 160, 170, 320, 300, C.amber);
+  ctx.textAlign = 'center';
+  ctx.font = `900 34px ${FONT}`;
+  ctx.fillStyle = C.amber;
+  ctx.fillText('PAUSED', VIEW_W / 2, 222);
+  ctx.font = `12px ${FONT}`;
+  ctx.fillStyle = C.textDim;
+  ctx.fillText('The water timer and drafts are frozen.', VIEW_W / 2, 245);
+  const set = SETS.PAUSED;
+  for (let i = 0; i < set.length; i++) drawButton(set[i], dt);
+}
+
+function formatTime(s) {
+  const m = Math.floor(s / 60), r = Math.floor(s % 60);
+  return `${m}:${r < 10 ? '0' : ''}${r}`;
+}
+
+function drawWinScreen(dt) {
+  const final = game.levelIndex + 1 >= LEVELS.length;
+  drawPanel(VIEW_W / 2 - 230, 120, 460, 380, C.gold);
+  ctx.textAlign = 'center';
+  ctx.globalCompositeOperation = 'lighter';
+  drawGlow(GLOW.amber, VIEW_W / 2, 170, 180, 0.35);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.font = `900 34px ${FONT}`;
+  ctx.fillStyle = C.gold;
+  ctx.fillText(final ? 'THE FORGE IS LIT' : 'LEVEL COMPLETE', VIEW_W / 2, 176);
+  ctx.font = `bold 14px ${FONT}`;
+  ctx.fillStyle = C.text;
+  ctx.fillText(`Level ${game.def.id} · ${game.def.name}`, VIEW_W / 2, 204);
+  if (final) {
+    ctx.font = `12px ${FONT}`;
+    ctx.fillStyle = C.textDim;
+    ctx.fillText('Both bellows rooms are focused \u2014 the quadrupole is mastered.', VIEW_W / 2, 226);
+  }
+  const s = game.stats;
+  const rows = [
+    ['Ion delivery', `${game.deliveries}/${game.def.requiredDeliveries} delivered ✓`],
+    ['Remaining stability', `${Math.round(game.stability)} / ${game.def.stability}`],
+    ['Time', formatTime(s.time)],
+    ['Bends focused', `${s.focused}`],
+    ['Correct / wrong switches', `${s.goodSwitches} / ${s.badSwitches}`],
+    ['Wall strikes · draft burns', `${s.collisions} · ${s.draftHits}`],
+  ];
+  ctx.font = `13px ${MONO}`;
+  for (let i = 0; i < rows.length; i++) {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = C.textDim;
+    ctx.fillText(rows[i][0], VIEW_W / 2 - 180, 258 + i * 20);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = C.text;
+    ctx.fillText(rows[i][1], VIEW_W / 2 + 180, 258 + i * 20);
+  }
+  const set = activeButtons();
+  for (let i = 0; i < set.length; i++) drawButton(set[i], dt);
+}
+
+function drawLoseScreen(dt) {
+  drawPanel(VIEW_W / 2 - 230, 140, 460, 350, C.bad);
+  ctx.textAlign = 'center';
+  ctx.font = `900 34px ${FONT}`;
+  ctx.fillStyle = C.bad;
+  ctx.fillText(game.loseTitle || 'ION LOST', VIEW_W / 2, 196);
+  ctx.font = `13px ${FONT}`;
+  ctx.fillStyle = C.text;
+  wrapText(game.loseReason, VIEW_W / 2, 228, 400, 18);
+  const s = game.stats;
+  ctx.font = `12px ${MONO}`;
+  ctx.fillStyle = C.textDim;
+  ctx.fillText(`Deliveries ${game.deliveries}/${game.def.requiredDeliveries}  ·  Stability ${Math.round(game.stability)}  ·  Water ${Math.round(game.water.level * 100)}%`, VIEW_W / 2, 300);
+  ctx.fillText(`Wall strikes ${s.collisions}  ·  Draft burns ${s.draftHits}  ·  Wrong switches ${s.badSwitches}`, VIEW_W / 2, 320);
+  ctx.fillText(`Time survived ${formatTime(s.time)}`, VIEW_W / 2, 340);
+  const set = SETS.LOSE;
+  for (let i = 0; i < set.length; i++) drawButton(set[i], dt);
+}
+
+/** Draws the full gameplay scene (used for PLAYING and as the frozen backdrop of overlays). */
+function drawScene(t) {
+  if (bgDirty) buildBackground();
+  const sx = game.shake > 0 ? Math.sin(t * 97) * game.shake * 0.5 : 0;
+  const sy = game.shake > 0 ? Math.cos(t * 89) * game.shake * 0.5 : 0;
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.drawImage(bgCanvas, 0, 0, VIEW_W, VIEW_H);
+  const def = game.def;
+  for (let i = 0; i < def.furnaces.length; i++) drawFurnaceFire(def.furnaces[i], i, t);
+  for (let i = 0; i < def.bellows.length; i++) drawBellows(def.bellows[i], t);
+  for (let i = 0; i < game.tubes.length; i++) drawTubeDynamic(game.tubes[i], game.ions[i], t);
+  drawChambers(t);
+  for (let i = 0; i < game.nodes.length; i++) {
+    drawNode(game.nodes[i], t);
+    drawTubeThroughNode(game.nodes[i]);
+  }
+  drawExit(t);
+  for (let i = 0; i < game.levers.length; i++) drawLever(game.levers[i], t);
+  drawParticles(false);
+  for (let i = 0; i < game.drafts.length; i++) drawDraft(game.drafts[i], t);
+  for (let i = 0; i < game.ions.length; i++) drawIon(game.ions[i], t);
+  drawPlayer(t);
+  ctx.globalCompositeOperation = 'lighter';
+  drawParticles(true);
+  ctx.globalCompositeOperation = 'source-over';
+  drawWater(t);
+  ctx.restore();
+  drawHUD(t);
+  drawGuideBar();
+  drawToasts();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Screen transitions
+// ---------------------------------------------------------------------------------------------
+
+const transition = { active: false, t: 0, dur: 0.28, phase: 'out', cb: null };
+
+/** Fade to black, run the state change, fade back in. Input is ignored while it runs. */
+function startTransition(cb) {
+  if (transition.active) return;
+  transition.active = true;
+  transition.t = 0;
+  transition.phase = 'out';
+  transition.cb = cb;
+}
+
+function updateTransition(dt) {
+  if (!transition.active) return;
+  transition.t += dt;
+  if (transition.phase === 'out' && transition.t >= transition.dur) {
+    const cb = transition.cb;
+    transition.cb = null;
+    if (cb) cb();
+    transition.phase = 'in';
+    transition.t = 0;
+  } else if (transition.phase === 'in' && transition.t >= transition.dur) {
+    transition.active = false;
+  }
+}
+
+function drawTransition() {
+  if (!transition.active) return;
+  const f = clamp(transition.t / transition.dur, 0, 1);
+  ctx.globalAlpha = transition.phase === 'out' ? f : 1 - f;
+  ctx.fillStyle = '#050303';
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  ctx.globalAlpha = 1;
+}
+
+// ---------------------------------------------------------------------------------------------
+// State changes
+// ---------------------------------------------------------------------------------------------
+
+function setState(s) { game.state = s; game.hover.button = null; }
+
+function goTitle() {
+  stopAllLoops();
+  startTransition(() => setState(STATE.TITLE));
+}
+
+function goSelect() {
+  stopAllLoops();
+  startTransition(() => setState(STATE.SELECT));
+}
+
+/** Starts a level from a menu with a fade. */
+function startLevel(index) {
+  if (index < 0 || index >= LEVELS.length) return;
+  stopAllLoops();
+  startTransition(() => {
+    loadLevel(index);
+    setState(STATE.PLAYING);
+    startAmbient();
+  });
+}
+
+/** Instant restart of the current level: every timer, ion, field, draft and lever is rebuilt. */
+function restartLevel() {
+  stopAllLoops();
+  transition.active = false;
+  transition.cb = null;
+  loadLevel(game.levelIndex);
+  setState(STATE.PLAYING);
+  startAmbient();
+  toast('Level restarted', C.amber, 1.4);
+}
+
+function pauseGame() {
+  if (game.state !== STATE.PLAYING) return;
+  stopAllLoops();
+  clearKeys();
+  setState(STATE.PAUSED);
+}
+
+function resumeGame() {
+  if (game.state !== STATE.PAUSED) return;
+  setState(STATE.PLAYING);
+  accumulator = 0;
+  startAmbient();
+}
+
+function winLevel() {
+  if (game.state !== STATE.PLAYING) return;
+  stopAllLoops();
+  setState(STATE.WIN);
+  sfx.victory();
+  game.unlocked = Math.max(game.unlocked, game.levelIndex + 2);
+}
+
+function loseLevel(title, reason) {
+  if (game.state !== STATE.PLAYING) return;
+  stopAllLoops();
+  game.loseTitle = title;
+  game.loseReason = reason;
+  setState(STATE.LOSE);
+  sfx.lose();
+}
+
+function toggleMute() {
+  setMuted(!audio.muted);
+  if (!audio.muted) sfx.click();
+}
+
+// =============================================================================================
+// 7. INPUT & MAIN LOOP
+// =============================================================================================
+
+function clearKeys() { keys.left = keys.right = keys.up = keys.down = false; }
+
+/** Logical (960x600) coordinates of a pointer event. */
+function toLogical(e) {
+  const r = canvas.getBoundingClientRect();
+  return { x: ((e.clientX - r.left) * VIEW_W) / r.width, y: ((e.clientY - r.top) * VIEW_H) / r.height };
+}
+
+function hitRect(px, py, x, y, w, h) { return px >= x && px <= x + w && py >= y && py <= y + h; }
+
+function leverAt(x, y) {
+  for (let i = 0; i < game.levers.length; i++) {
+    const l = game.levers[i];
+    if (hitRect(x, y, l.x - 18, l.y - 44, 36, 58)) return l;
+  }
+  return null;
+}
+
+function nodeAt(x, y) {
+  for (let i = 0; i < game.nodes.length; i++) {
+    const n = game.nodes[i];
+    if (Math.hypot(x - n.x, y - n.y) < 62) return n;
+  }
+  return null;
+}
+
+/** E key: operate the nearest lever (one switch per key press). */
+function pressInteract() {
+  if (game.state !== STATE.PLAYING) return;
+  const l = findNearLever();
+  if (l) { interactLever(l); return; }
+  if (game.time - game.noInteractToastAt > 1.5) {
+    game.noInteractToastAt = game.time;
+    toast('Nothing to operate here — stand next to a control lever.', C.textDim, 1.6);
+  }
+}
+
+function onKeyDown(e) {
+  ensureAudio();
+  const k = e.key;
+  const lower = k.length === 1 ? k.toLowerCase() : k;
+  if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' '].indexOf(k) >= 0) e.preventDefault();
+  if (lower === 'a' || k === 'ArrowLeft') keys.left = true;
+  if (lower === 'd' || k === 'ArrowRight') keys.right = true;
+  if (lower === 'w' || k === 'ArrowUp' || k === ' ') {
+    if (!keys.up && game.state === STATE.PLAYING && game.player) game.player.jumpBuffer = 0.12;
+    keys.up = true;
+  }
+  if (lower === 's' || k === 'ArrowDown') {
+    if (!keys.down && game.state === STATE.PLAYING && game.player && game.player.onGround && game.player.groundType === 'oneway') {
+      game.player.dropTimer = 0.22;
+      game.player.onGround = false;
+      game.player.y += 2;
+    }
+    keys.down = true;
+  }
+  if (e.repeat || transition.active) return;    // action keys fire once per physical press
+  switch (lower) {
+    case 'e': pressInteract(); break;
+    case 'p': case 'Escape':
+      if (game.state === STATE.PLAYING) pauseGame();
+      else if (game.state === STATE.PAUSED) resumeGame();
+      else if (game.state === STATE.SELECT) goTitle();
+      break;
+    case 'r':
+      if (game.state === STATE.PLAYING || game.state === STATE.PAUSED || game.state === STATE.WIN || game.state === STATE.LOSE) restartLevel();
+      break;
+    case 'm': toggleMute(); break;
+    case 'Enter':
+      if (game.state === STATE.TITLE) startLevel(0);
+      else if (game.state === STATE.WIN) {
+        if (game.levelIndex + 1 < LEVELS.length) startLevel(game.levelIndex + 1); else startLevel(0);
+      } else if (game.state === STATE.LOSE) restartLevel();
+      else if (game.state === STATE.PAUSED) resumeGame();
+      break;
+    case '1': if (game.state === STATE.SELECT || game.state === STATE.TITLE) startLevel(0); break;
+    case '2': if (game.state === STATE.SELECT || game.state === STATE.TITLE) startLevel(1); break;
+    default: break;
+  }
+}
+
+function onKeyUp(e) {
+  const k = e.key;
+  const lower = k.length === 1 ? k.toLowerCase() : k;
+  if (lower === 'a' || k === 'ArrowLeft') keys.left = false;
+  if (lower === 'd' || k === 'ArrowRight') keys.right = false;
+  if (lower === 'w' || k === 'ArrowUp' || k === ' ') keys.up = false;
+  if (lower === 's' || k === 'ArrowDown') keys.down = false;
+}
+
+function updateHover() {
+  const prev = game.hover.button;
+  game.hover.button = null;
+  game.hover.lever = null;
+  game.hover.node = null;
+  if (!mouse.inside) return;
+  const set = activeButtons();
+  for (let i = 0; i < set.length; i++) {
+    const b = set[i];
+    if (hitRect(mouse.x, mouse.y, b.x, b.y, b.w, b.h)) { game.hover.button = b; break; }
+  }
+  if (!game.hover.button && game.state === STATE.PLAYING) {
+    game.hover.lever = leverAt(mouse.x, mouse.y);
+    if (!game.hover.lever) game.hover.node = nodeAt(mouse.x, mouse.y);
+  }
+  if (game.hover.button && game.hover.button !== prev) sfx.hover();
+  const pointer = !!(game.hover.button || game.hover.lever || game.hover.node);
+  const cur = pointer ? 'pointer' : 'default';
+  if (canvas.style.cursor !== cur) canvas.style.cursor = cur;
+}
+
+function onPointerMove(e) {
+  const p = toLogical(e);
+  mouse.x = p.x; mouse.y = p.y; mouse.inside = true;
+}
+
+function onPointerDown(e) {
+  if (e.button !== undefined && e.button !== 0) return;
+  ensureAudio();
+  canvas.focus();
+  const p = toLogical(e);
+  mouse.x = p.x; mouse.y = p.y; mouse.inside = true;
+  if (transition.active) return;
+  const set = activeButtons();
+  for (let i = 0; i < set.length; i++) {
+    const b = set[i];
+    if (hitRect(p.x, p.y, b.x, b.y, b.w, b.h)) { sfx.click(); b.action(); return; }
+  }
+  if (game.state !== STATE.PLAYING) return;
+  const l = leverAt(p.x, p.y);
+  if (l) {
+    if (leverInReach(l)) interactLever(l);
+    else toast(`Too far from lever ${l.label} — walk next to it first.`, C.textDim, 1.6);
+    return;
+  }
+  const n = nodeAt(p.x, p.y);
+  if (n) {
+    toast(n.available
+      ? `Node ${n.index + 1}: Config ${n.cfg} (${n.cfg === 'A' ? '+ left/right: focuses vertical runs' : '+ top/bottom: focuses horizontal runs'}). Use a lever to switch.`
+      : `Node ${n.index + 1} is dormant until ion ${n.index} reaches the middle chamber.`, C.amber, 2.8);
+  }
+}
+
+let accumulator = 0;
+let lastFrame = 0;
+let listenersBound = false;
+
+/**
+ * Advances the game by one rendered frame's worth of time. Gameplay runs in fixed 1/120 s steps,
+ * so results are identical at 30, 60 or 144 fps. Exposed to the QA hook for deterministic tests.
+ */
+function advance(frameDt) {
+  const dt = clamp(frameDt, 0, 0.1);
+  game.menuTime += dt;
+  updateTransition(dt);
+  if (game.state === STATE.PLAYING && !transition.active) {
+    accumulator += dt;
+    let steps = 0;
+    while (accumulator >= FIXED_DT && steps < MAX_STEPS) {
+      update(FIXED_DT);
+      accumulator -= FIXED_DT;
+      steps++;
+      if (game.state !== STATE.PLAYING) { accumulator = 0; break; }
+    }
+    if (steps >= MAX_STEPS) accumulator = 0;
+    updateToasts(dt);
+  } else {
+    accumulator = 0;
+  }
+  if (game.state === STATE.TITLE || game.state === STATE.SELECT) {
+    for (let i = 0; i < titleEmbers.length; i++) {
+      const e = titleEmbers[i];
+      e.y -= e.v * dt;
+      if (e.y < -10) { e.y = VIEW_H + 10; e.x = Math.random() * VIEW_W; }
+    }
+  }
+}
+
+function render(dt) {
+  ctx.setTransform(renderScale, 0, 0, renderScale, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+  updateHover();
+  const t = game.time;
+  switch (game.state) {
+    case STATE.TITLE: {
+      drawTitle(game.menuTime);
+      const set = SETS.TITLE;
+      for (let i = 0; i < set.length; i++) drawButton(set[i], dt);
+      break;
+    }
+    case STATE.SELECT:
+      drawLevelSelect(game.menuTime, dt);
+      break;
+    case STATE.PLAYING:
+      drawScene(t);
+      for (let i = 0; i < SETS.PLAYING.length; i++) drawButton(SETS.PLAYING[i], dt);
+      break;
+    case STATE.PAUSED:
+      drawScene(t);
+      drawPauseScreen(dt);
+      break;
+    case STATE.WIN:
+      drawScene(t);
+      drawWinScreen(dt);
+      break;
+    case STATE.LOSE:
+      drawScene(t);
+      drawLoseScreen(dt);
+      break;
+    default: break;
+  }
+  drawTransition();
+}
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = lastFrame ? (now - lastFrame) / 1000 : 0;
+  lastFrame = now;
+  advance(dt);
+  render(clamp(dt, 0, 0.1));
+}
+
+/** Binds every event listener exactly once and starts the loop. */
+function init() {
+  if (listenersBound) return;
+  listenersBound = true;
+  resize();
+  loadLevel(0);
+  window.addEventListener('resize', resize);
+  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('blur', () => { clearKeys(); pauseGame(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { clearKeys(); pauseGame(); } });
+  canvas.addEventListener('pointermove', onPointerMove);
+  canvas.addEventListener('pointerdown', onPointerDown);
+  canvas.addEventListener('pointerleave', () => { mouse.inside = false; });
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  setState(STATE.TITLE);
+  canvas.focus();
+  requestAnimationFrame(frame);
+}
+
+// QA hook: read-only access plus deterministic stepping for automated tests (not used by the game).
+window.EmberQuadrupoleQA = {
+  game, LEVELS, STATE, audio,
+  advance, render: () => render(0), loadLevel, startLevelNow(i) { loadLevel(i); setState(STATE.PLAYING); },
+  interactLever, pressInteract, findNearLever,
+};
+
+init();
+})();
+</script>
+</body>
+</html>
