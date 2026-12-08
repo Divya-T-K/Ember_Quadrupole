@@ -519,3 +519,145 @@ const sfx = {
 // =============================================================================================
 // 4. GAME STATE, LEVEL LOADING & TUBE GEOMETRY
 // =============================================================================================
+
+/** Single mutable game-state object; everything resettable lives here and is rebuilt by loadLevel. */
+const game = {
+  state: STATE.TITLE,
+  levelIndex: 0,
+  def: LEVELS[0],
+  time: 0,              // animation clock (advances only while playing)
+  levelTime: 0,         // gameplay clock (water, drafts) — never reset by switching
+  menuTime: 0,
+  stability: 100,
+  deliveries: 0,
+  tubes: [], nodes: [], ions: [], levers: [], drafts: [],
+  water: { level: 0, display: 0, nextRiseAt: 10, warned: false },
+  player: null,
+  exitOpen: false, exitAnim: 0,
+  loseReason: '', loseTitle: '',
+  stats: { collisions: 0, goodSwitches: 0, badSwitches: 0, draftHits: 0, focused: 0, time: 0 },
+  tutorial: { step: 0, timer: 0 },
+  shake: 0,
+  bellowsPrev: 0,
+  draftWarn: 0,
+  nearLever: null,
+  hover: { button: null, lever: null, node: null },
+  unlocked: 2,
+  noInteractToastAt: -9,
+  sinkGlow: [0, 0],
+};
+
+const keys = { left: false, right: false, up: false, down: false };
+const mouse = { x: -1, y: -1, inside: false };
+const sampleTmp = { x: 0, y: 0, nx: 0, ny: 0, run: 0, i: 0 };
+
+/**
+ * Builds sampled tube geometry from orthogonal waypoints. Corners are rounded with a quadratic
+ * fillet. Each sample stores position, unit normal, cumulative arc length and the run (straight
+ * segment) it belongs to. Built once per level definition and cached (no work in the game loop).
+ */
+function buildTube(def) {
+  const R = 24;
+  const pts = def.points;
+  const n = pts.length;
+  const px = [], py = [], pr = [];
+  for (let i = 0; i < n - 1; i++) {
+    const ax = pts[i][0], ay = pts[i][1], bx = pts[i + 1][0], by = pts[i + 1][1];
+    const dx = Math.sign(bx - ax), dy = Math.sign(by - ay);
+    const len = Math.abs(bx - ax) + Math.abs(by - ay);
+    const t0 = i > 0 ? R : 0, t1 = i < n - 2 ? R : 0;
+    const L = len - t0 - t1;
+    const steps = Math.max(1, Math.ceil(L / 4));
+    for (let k = 0; k < steps; k++) {
+      const u = t0 + (L * k) / steps;
+      px.push(ax + dx * u); py.push(ay + dy * u); pr.push(i);
+    }
+    if (t1 > 0) {
+      const cx = pts[i + 2][0], cy = pts[i + 2][1];
+      const ex = Math.sign(cx - bx), ey = Math.sign(cy - by);
+      const x0 = bx - dx * R, y0 = by - dy * R, x2 = bx + ex * R, y2 = by + ey * R;
+      const m = 12;
+      for (let k = 0; k < m; k++) {
+        const t = k / m, u = 1 - t;
+        px.push(u * u * x0 + 2 * u * t * bx + t * t * x2);
+        py.push(u * u * y0 + 2 * u * t * by + t * t * y2);
+        pr.push(t < 0.5 ? i : i + 1);
+      }
+    }
+  }
+  px.push(pts[n - 1][0]); py.push(pts[n - 1][1]); pr.push(n - 2);
+
+  const N = px.length;
+  const tube = {
+    n: N, x: new Float32Array(px), y: new Float32Array(py), run: new Int16Array(pr),
+    s: new Float32Array(N), nx: new Float32Array(N), ny: new Float32Array(N),
+    runs: [], length: 0, path: null,
+    source: def.source, sink: def.sink, node: def.node, sinkName: def.sinkName,
+  };
+  for (let i = 1; i < N; i++) tube.s[i] = tube.s[i - 1] + Math.hypot(px[i] - px[i - 1], py[i] - py[i - 1]);
+  tube.length = tube.s[N - 1];
+  for (let i = 0; i < N; i++) {
+    const a = Math.max(0, i - 1), b = Math.min(N - 1, i + 1);
+    let tx = px[b] - px[a], ty = py[b] - py[a];
+    const l = Math.hypot(tx, ty) || 1;
+    tx /= l; ty /= l;
+    tube.nx[i] = -ty;
+    tube.ny[i] = tx;
+  }
+  for (let r = 0; r < n - 1; r++) {
+    const horiz = pts[r][1] === pts[r + 1][1];
+    let startS = 0;
+    for (let i = 0; i < N; i++) if (pr[i] === r) { startS = tube.s[i]; break; }
+    tube.runs.push({
+      orient: horiz ? 'H' : 'V', required: horiz ? 'B' : 'A', startS, endS: 0,
+      midX: (pts[r][0] + pts[r + 1][0]) / 2, midY: (pts[r][1] + pts[r + 1][1]) / 2, horiz,
+    });
+  }
+  for (let r = 0; r < tube.runs.length; r++) {
+    tube.runs[r].endS = r < tube.runs.length - 1 ? tube.runs[r + 1].startS : tube.length;
+  }
+  const p = new Path2D();
+  p.moveTo(px[0], py[0]);
+  for (let i = 1; i < N; i++) p.lineTo(px[i], py[i]);
+  tube.path = p;
+  return tube;
+}
+
+/** Interpolates position/normal/run at arc length s (binary search, writes into `out`, no allocation). */
+function tubeSample(tube, s, out) {
+  const S = tube.s;
+  if (s <= 0) s = 0;
+  if (s >= tube.length) s = tube.length;
+  let lo = 0, hi = tube.n - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (S[mid] <= s) lo = mid; else hi = mid;
+  }
+  const span = S[hi] - S[lo];
+  const t = span > 0 ? (s - S[lo]) / span : 0;
+  out.x = tube.x[lo] + (tube.x[hi] - tube.x[lo]) * t;
+  out.y = tube.y[lo] + (tube.y[hi] - tube.y[lo]) * t;
+  let nx = tube.nx[lo] + (tube.nx[hi] - tube.nx[lo]) * t;
+  let ny = tube.ny[lo] + (tube.ny[hi] - tube.ny[lo]) * t;
+  const l = Math.hypot(nx, ny) || 1;
+  out.nx = nx / l;
+  out.ny = ny / l;
+  out.run = t < 0.5 ? tube.run[lo] : tube.run[hi];
+  out.i = lo;
+  return out;
+}
+
+/** Fresh ion record for a tube. Ions carry real physical properties used by the force model. */
+function createIon(tubeIndex, initialState) {
+  return {
+    tube: tubeIndex, state: initialState, charge: 1, mass: 1,
+    s: 0, d: 0, vs: 0, vd: 0,           // path coordinates: arc length & transverse offset
+    x: 0, y: 0, vx: 0, vy: 0,           // world position & velocity (derived each step)
+    run: 0, timer: 0, forceD: 0, status: 'idle', phase: 1.3 + tubeIndex * 2.1,
+    runTime: 0, runWrong: 0,          // time spent on the current run, and how much of it defocused
+    trailX: new Float32Array(TRAIL_N), trailY: new Float32Array(TRAIL_N),
+    trailHead: 0, trailCount: 0, trailTimer: 0, flash: 0,
+  };
+}
+
+function waterSurfaceY(level) { return FLOOR_Y - level * WATER_MAX_H; }
